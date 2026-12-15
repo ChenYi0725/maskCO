@@ -2,6 +2,9 @@
 
 ## Benchmark framework
 
+Linux / Conda 使用官方 RB 真實資料：[執行與中斷恢復指令](docs/rb_linux_quickstart.md)。
+先執行 `python -m scripts.prepare_rb_experiment --data-dir ~/datasets/MaskCO/mis` 建立資料清單與 RB 設定。
+
 新的一鍵批次入口（預設 19 組方法 × 12 項 E，smoke 規模）：
 
 ```sh
