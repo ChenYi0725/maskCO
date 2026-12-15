@@ -16,3 +16,10 @@ cython_merge.c
 __jaxcache__
 
 .vscode/
+.venv-masking/
+.pytest_cache/
+.artifacts/masking/
+.artifacts/benchmark*/
+.artifacts/benchmark-*.json
+.artifacts/benchmark-*.txt
+results/

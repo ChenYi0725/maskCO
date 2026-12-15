@@ -1,0 +1,8 @@
+{
+  "strategy": "centrality",
+  "centrality": "betweenness",
+  "exact_threshold": 128,
+  "sampled_sources": 32,
+  "cache_size": 128,
+  "centrality_alpha": 1.0
+}

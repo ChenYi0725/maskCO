@@ -1,0 +1,10 @@
+{
+  "strategy": "random_heat",
+  "budget_mode": "original_count",
+  "selection": "weighted",
+  "num_seeds": 1,
+  "tau": 1.0,
+  "laplacian": "random_walk_column",
+  "dt_max": 0.1,
+  "curriculum": false
+}

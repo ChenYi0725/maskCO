@@ -1,0 +1,12 @@
+{
+  "profile": "smoke",
+  "backend": "real",
+  "experiments": ["E1", "E2"],
+  "strategies": ["M0", "M1", "M2", "M3", "M4", "M5", "M6", "M12", "M14", "M16"],
+  "curriculum": [false, true],
+  "seeds": [42],
+  "train_steps": 2,
+  "batch_size": 2,
+  "inference_policy": "python_maskco",
+  "output": ".artifacts/benchmark-methods"
+}

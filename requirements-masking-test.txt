@@ -1,0 +1,9 @@
+# CPU validation environment; GPU users retain install.sh and add scipy/pytest.
+jax==0.5.0
+flax==0.10.4
+optax==0.2.4
+chex==0.1.90
+orbax-checkpoint==0.11.24
+scipy>=1.10
+pytest>=8
+tensorboardx>=2.6

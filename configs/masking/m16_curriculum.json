@@ -1,0 +1,12 @@
+{
+  "strategy": "uncertainty_heat",
+  "budget_mode": "original_count",
+  "selection": "weighted",
+  "probe_count": 2,
+  "probe_retention": 0.5,
+  "num_seeds": 1,
+  "tau": 1.0,
+  "eta": 1.0,
+  "curriculum": true,
+  "parameter_ramp": false
+}

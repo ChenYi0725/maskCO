@@ -1,0 +1,6 @@
+{
+  "strategy": "mis_dependency",
+  "dependency_variant": "dependency",
+  "dependency_normalized": false,
+  "dependency_alpha": 1.0
+}

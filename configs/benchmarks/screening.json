@@ -1,0 +1,21 @@
+{
+  "profile": "screening",
+  "backend": "real",
+  "manifest": "datasets/benchmark_manifest.json",
+  "experiments": ["E1", "E2", "E5", "E6", "E8", "E9", "E11"],
+  "strategies": ["M0", "M1", "M4"],
+  "curriculum": [false, true],
+  "seeds": [42],
+  "source_size": 750,
+  "source_family": "er",
+  "expected_degree": 112,
+  "edge_probability": 0.15,
+  "train_steps": 100,
+  "batch_size": 16,
+  "validation_every": 20,
+  "model": {"num_layers": [0, 12], "embed_dim": 256, "num_heads": 4, "qk_norm": true, "softcap": null, "dtype": "bfloat16"},
+  "test_sizes": [750, 1000],
+  "nfe_budgets": [2, 4, 8],
+  "inference_policy": "original_native",
+  "output": "results/screening"
+}

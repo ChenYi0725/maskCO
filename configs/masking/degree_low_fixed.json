@@ -1,0 +1,8 @@
+{
+  "strategy": "degree",
+  "degree_mode": "low",
+  "degree_alpha": 1.0,
+  "budget_mode": "fixed_budget",
+  "selection": "weighted",
+  "uniform_mix": 0.9
+}

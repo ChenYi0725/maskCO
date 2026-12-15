@@ -1,0 +1,12 @@
+{
+  "profile": "screening",
+  "dataset_sources": {
+    "train": {"graphs": "datasets/train_graphs.npz", "labels": "datasets/train_labels.npz", "family": "er", "proven_optimal": false, "provenance": "KaMIS supplied reference; optimality unverified"},
+    "validation": {"graphs": "datasets/validation_graphs.npz", "labels": "datasets/validation_labels.npz", "family": "er", "proven_optimal": false, "provenance": "KaMIS supplied reference; optimality unverified"},
+    "test": [
+      {"graphs": "datasets/test_graphs.npz", "labels": "datasets/test_labels.npz", "family": "er", "proven_optimal": false, "provenance": "KaMIS supplied reference; optimality unverified", "generator_params": {"regime": "fixed_p", "p": 0.15}}
+    ],
+    "confirmation": {"graphs": "datasets/confirmation_graphs.npz", "labels": "datasets/confirmation_labels.npz", "family": "er", "proven_optimal": false, "provenance": "Independent confirmation reference; optimality unverified"}
+  },
+  "output": "results/imported"
+}

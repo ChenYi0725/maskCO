@@ -3,8 +3,6 @@ import jax.numpy as jnp
 from flax import nnx
 from typing import Callable, Any
 
-from .functional.attention.triton.wrapper import attention_fn as triton_attention_fn
-
 
 def attention_fn(
     q: jax.Array | None = None, k: jax.Array | None = None, v: jax.Array | None = None, 
@@ -16,12 +14,43 @@ def attention_fn(
     softcap: float | None = None,
     **kwargs,
 ):
+    if jax.default_backend() == 'cpu':
+        # Reference CPU path for small validation runs; GPU dispatch is unchanged.
+        if qkv is not None:
+            q, k, v = (qkv[:, :, i] for i in range(3))
+        scores = jnp.einsum('bqhd,bkhd->bhqk', q.astype(jnp.float32), k.astype(jnp.float32))
+        scores *= sm_scale if sm_scale is not None else q.shape[-1] ** -0.5
+        if softcap is not None and softcap > 0:
+            scores = softcap * jnp.tanh(scores / softcap)
+        if bias is not None:
+            scores += bias[:, None] if bias.ndim == 3 else bias
+        qi = jnp.arange(q.shape[1])[None, None, :, None]
+        ki = jnp.arange(k.shape[1])[None, None, None, :]
+        valid = jnp.ones_like(scores, dtype=bool)
+        if causal:
+            valid &= qi >= ki
+        if query_seq_lengths is not None:
+            valid &= qi < jnp.asarray(query_seq_lengths)[:, None, None, None]
+        if key_value_seq_lengths is not None:
+            valid &= ki < jnp.asarray(key_value_seq_lengths)[:, None, None, None]
+        if local_window_size is not None:
+            left, right = (local_window_size, local_window_size) if isinstance(local_window_size, int) else local_window_size
+            valid &= (qi - ki <= left) & (ki - qi <= right)
+        segment_ids = kwargs.pop('segment_ids', None)
+        if segment_ids is not None:
+            valid &= segment_ids[:, None, :, None] == segment_ids[:, None, None, :]
+        if kwargs:
+            raise NotImplementedError(f'CPU attention options: {tuple(kwargs)}')
+        probs = jax.nn.softmax(jnp.where(valid, scores, -jnp.inf), axis=-1)
+        probs = jnp.where(valid, probs, 0)
+        return jnp.einsum('bhqk,bkhd->bqhd', probs, v.astype(jnp.float32)).astype(v.dtype)
     if qkv is not None:
         D = qkv.shape[-1]
     else:
         D = q.shape[-1]
 
     if len(kwargs) > 0 or softcap is not None or D <= 32:
+        from .functional.attention.triton.wrapper import attention_fn as triton_attention_fn
         return triton_attention_fn(
             q=q, k=k, v=v, qkv=qkv,
             bias=bias, causal=causal,

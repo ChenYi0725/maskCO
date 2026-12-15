@@ -21,6 +21,9 @@ class TrainConfig:
 
     optimizer_type: tp.Literal['adamw', 'muon'] = 'adamw'
 
+    # None keeps the historical training path and old checkpoints compatible.
+    masking: dict | None = None
+
     
     def __post_init__(self):
         if self.target_disruption == 'default':
