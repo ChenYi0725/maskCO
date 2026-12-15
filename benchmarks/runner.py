@@ -49,6 +49,10 @@ def plan(config):
                 gradient_updates_upper_bound=(training+extra_subset+extra_tiers)*config.train_steps+transfer*config.transfer_steps,
                 source_data_shape=dict(N=config.source_size,train_graphs=config.train_graphs,batch_size=config.batch_size),
                 inference_budgets=dict(nfe=config.nfe_budgets,seconds=config.time_budgets,candidates=config.diversity_candidates),
+                progress_saving=dict(every_epochs=config.checkpoint_every_epochs,
+                    retention=config.checkpoint_retention,
+                    source_default='every_update', target_default='every_epoch',
+                    validation_checkpoint=True, final_checkpoint=True),
                 hardware_seconds_estimate=None,hardware_seconds_reason='Unknown until measured on target hardware; no extrapolated fake cost',
                 warning='No jobs executed. Unsupported target adapters count in upper bound; no automatic downloads.')
 
@@ -113,11 +117,16 @@ class Runner:
             directory = self.root/'jobs'/job_id
             path = directory/'job.json'
             metadata = self.job_metadata(job_id,'TRAIN',strategy,curriculum,seed,identity)
-            if not self.allow_training:
-                result=self.registry.resolve(run_id=run_id,selection=config.checkpoint_selection)
-            elif config.skip_completed and path.exists() and read_json(path)['status']=='completed':
-                result = self.registry.resolve(run_id=run_id,selection=config.checkpoint_selection)
-            else:
+            reusable = False
+            if not self.allow_training or (config.skip_completed and path.exists() and read_json(path)['status']=='completed'):
+                try:
+                    result = self.registry.resolve(run_id=run_id,selection=config.checkpoint_selection)
+                    reusable = True
+                except (ValueError, FileNotFoundError):
+                    if not self.allow_training or not config.resume:
+                        raise
+                    # Recover an owned source run via its validated progress/backup.
+            if not reusable:
                 metadata.update(status='running',started=now())
                 write_json(path,metadata)
                 try:

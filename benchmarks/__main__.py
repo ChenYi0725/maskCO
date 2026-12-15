@@ -20,6 +20,8 @@ def main(argv=None):
     p.add_argument('--checkpoint')
     p.add_argument('--run-id',dest='checkpoint_run_id')
     p.add_argument('--manifest')
+    p.add_argument('--save-every-epochs', type=float, dest='checkpoint_every_epochs',
+                   help='Save training progress every N effective epochs (validation/final also save)')
     p.add_argument('--output')
     p.add_argument('--curriculum',choices=['off','on','both'])
     p.add_argument('--dry-run',action='store_true')
@@ -29,7 +31,7 @@ def main(argv=None):
     p.add_argument('--fail-fast',action=argparse.BooleanOptionalAction,default=None)
     args=p.parse_args(argv)
     options=read_json(args.config) if args.config else {}
-    for name in ('profile','backend','checkpoint','checkpoint_run_id','manifest','output','resume','skip_completed','fail_fast'):
+    for name in ('profile','backend','checkpoint','checkpoint_run_id','manifest','output','resume','skip_completed','fail_fast','checkpoint_every_epochs'):
         if getattr(args,name) is not None:
             options[name]=getattr(args,name)
     for name,field in [('experiment','experiments'),('strategy','strategies'),('seed','seeds')]:

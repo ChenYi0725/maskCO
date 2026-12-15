@@ -1,10 +1,10 @@
 """Bounded orchestration of the existing MIS train loop; no alternative source loss."""
 from pathlib import Path
 import math
-import pickle
 import time
 import numpy as np
-from .common import digest, write_json, read_json, append_jsonl, read_jsonl, stream_seed
+from .common import digest, write_json, read_json, append_jsonl, read_jsonl, stream_seed, file_hash
+from common.progress import load_progress, save_progress, epoch_checkpoint_due, sync_file, restore_metrics, prune_checkpoints
 from .datasets import export_npz, adjacency
 from .metrics import gap
 from .inference import ModelSolver
@@ -35,6 +35,16 @@ class PairedLoader:
         return self.nodes[indices], self.edges[indices], self.labels[indices]
 
 
+def validate_progress_checkpoint(state):
+    if not isinstance(state.get('checkpoint'), str):
+        raise ValueError('Progress has no valid checkpoint path')
+    path = Path(state['checkpoint'])
+    if not path.is_file():
+        raise ValueError(f'Progress checkpoint is missing: {path}')
+    if state.get('checkpoint_sha256') and file_hash(path) != state['checkpoint_sha256']:
+        raise ValueError('Progress checkpoint SHA256 mismatch')
+
+
 def train_source(config, records, validation, root, run_id, registry, strategy, curriculum, seed, data_hash,
                  steps=None, source_model=None, freeze_encoder=False, resume=True):
     import jax
@@ -55,14 +65,15 @@ def train_source(config, records, validation, root, run_id, registry, strategy, 
     model, opt, step, initial_key = mc.construct_model(), None, 0, None
     training_seconds = validation_seconds = 0.
     state_path = root / 'resume.pkl'
-    if resume and state_path.exists():
-        with state_path.open('rb') as f:
-            state = pickle.load(f)
+    state = load_progress(state_path, validate_progress_checkpoint) if resume else None
+    if state is not None:
         params, opt, np_state, saved_mc, saved_tc, step = load_ckpt(state['checkpoint'])
         if (digest(saved_tc.__dict__)!=digest(tc.__dict__) or digest(vars(saved_mc))!=digest(vars(mc)) or
             state.get('data_hash',data_hash)!=data_hash):
             raise ValueError('Resume training configuration mismatch')
         model = nnx.merge(nnx.graphdef(saved_mc.construct_model()), params)
+        if opt is None:
+            raise ValueError('Cannot restore optimizer state; refusing to silently restart optimizer')
         np.random.set_state(np_state)
         initial_key = state['key']
         training_seconds, validation_seconds = state['training_seconds'], state['validation_seconds']
@@ -72,15 +83,21 @@ def train_source(config, records, validation, root, run_id, registry, strategy, 
             model = source_model
     if freeze_encoder:
         raise NotImplementedError('Frozen transfer uses the separate target adapter')
-    if step >= total_steps:
-        return registry.resolve(run_id=run_id, selection=config.checkpoint_selection)
     loader = PairedLoader(records, config.batch_size, seed, step)
     rows_path = root / 'train_metrics.jsonl'
     # A crash after metric write but before resume commit must not duplicate steps.
-    old_rows = [r for r in read_jsonl(rows_path) if r['step'] <= step]
-    rows_path.write_text('', encoding='utf-8')
-    for row in old_rows:
-        append_jsonl(rows_path, row)
+    committed_rows = restore_metrics(rows_path, step)
+    if state is not None and config.checkpoint_retention == 'latest':
+        state.update(checkpoint_sha256=file_hash(state['checkpoint']), step=step)
+        save_progress(state_path, state, validate_progress_checkpoint)
+        prune_checkpoints(root, state['checkpoint'])
+        registry.retain_latest(run_id, step)
+    if step >= total_steps:
+        last_row = committed_rows[-1] if committed_rows else {}
+        registry.register(run_id, state['checkpoint'], step, data_hash, digest(tc.masking),
+                          validation_gap=last_row.get('validation_gap'), training_seed=seed, strategy=strategy,
+                          curriculum=curriculum, processed_graphs=step*config.batch_size,role='source',task='mis')
+        return registry.resolve(run_id=run_id, selection=config.checkpoint_selection)
     selected_policy = config.inference_policy
     def observe(event):
         nonlocal training_seconds, validation_seconds
@@ -123,20 +140,28 @@ def train_source(config, records, validation, root, run_id, registry, strategy, 
         row.update(validation_gap=float(np.mean(val_gaps)) if val_gaps else None,
                    validation_objective=float(np.mean(val_objectives)) if val_objectives else None,
                    validation_seconds=validation_seconds,validation_instances=val_instances)
-        path = root / f'step{event["step"]}.ckpt'
-        # Original serialization; no model/checkpoint format fork.
-        local_opt = jax.tree.map(lambda v:v[0],event['opt_state']) if event['is_replicated'] else event['opt_state']
-        save_ckpt(params, local_opt, np.random.get_state(), mc, tc, event['step'], savepath=str(path),
-                  is_replicated=False)
-        registry.register(run_id, path, event['step'], data_hash, digest(tc.masking),
-                          validation_gap=row['validation_gap'], training_seed=seed, strategy=strategy,
-                          curriculum=curriculum, processed_graphs=event['processed_graphs'],role='source',task='mis')
+        should_save = (epoch_checkpoint_due(event['step'], len(records), config.batch_size,
+                                           config.checkpoint_every_epochs, final_step=total_steps)
+                       or event['step'] % config.validation_every == 0)
+        row['checkpoint_saved'] = should_save
         append_jsonl(rows_path, row)
-        state = dict(checkpoint=str(path), key=event['key'], training_seconds=training_seconds,
-                     validation_seconds=validation_seconds,data_hash=data_hash)
-        with state_path.with_suffix('.tmp').open('wb') as f:
-            pickle.dump(state,f)
-        state_path.with_suffix('.tmp').replace(state_path)
+        if should_save:
+            path = root / f'step{event["step"]}.ckpt'
+            local_opt = jax.tree.map(lambda v:v[0],event['opt_state']) if event['is_replicated'] else event['opt_state']
+            save_ckpt(params, local_opt, np.random.get_state(), mc, tc, event['step'], savepath=str(path),
+                      is_replicated=False)
+            registry.register(run_id, path, event['step'], data_hash, digest(tc.masking),
+                              validation_gap=row['validation_gap'], training_seed=seed, strategy=strategy,
+                              curriculum=curriculum, processed_graphs=event['processed_graphs'],role='source',task='mis')
+            sync_file(rows_path)
+            progress_state = dict(checkpoint=str(path), checkpoint_sha256=file_hash(path), step=event['step'],
+                         epoch=row['epoch'], key=event['key'], training_seconds=training_seconds,
+                         validation_seconds=validation_seconds,data_hash=data_hash)
+            save_progress(state_path, progress_state, validate_progress_checkpoint,
+                          keep_previous=config.checkpoint_retention == 'all')
+            if config.checkpoint_retention == 'latest':
+                prune_checkpoints(root, path)
+                registry.retain_latest(run_id, event['step'])
     # Logger uses existing RESUME_LOG policy; only benchmark sets/restores this flag.
     import importlib
     logger_module = importlib.import_module('training.Logger')

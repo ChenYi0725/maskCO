@@ -3,9 +3,10 @@ import os
 from flax.serialization import to_state_dict, from_state_dict
 from flax.jax_utils import unreplicate
 from .TrainConfig import TrainConfig
+from common.progress import atomic_pickle
 
 
-def load_ckpt(ckpt_path: str | None):
+def load_ckpt(ckpt_path: str | None, *, optimizer=None):
     if ckpt_path is None:
         return None, None, None, None, None, 0
     with open(ckpt_path, 'rb') as f:
@@ -16,7 +17,7 @@ def load_ckpt(ckpt_path: str | None):
     model_config = ckpt['model_config']
     train_config: TrainConfig = ckpt['train_config']
     try:
-        opt_state_target = train_config.init_optimizer().init(params)
+        opt_state_target = (optimizer if optimizer is not None else train_config.init_optimizer()).init(params)
         opt_state = from_state_dict(opt_state_target, opt_state)
         del opt_state_target
     except:
@@ -41,8 +42,7 @@ def save_ckpt(
     if is_replicated:
         params = unreplicate(params)
         opt_state = unreplicate(opt_state)
-    with open(savepath, 'wb') as f:
-        pickle.dump(
+    atomic_pickle(savepath,
             {
                 'params': params,
                 'opt_state': to_state_dict(opt_state),
@@ -50,5 +50,4 @@ def save_ckpt(
                 'model_config': model_config,
                 'train_config': train_config,
                 'step': step,
-            }, f
-        )
+            })

@@ -220,6 +220,51 @@ paired M0 N、objective difference 與 CI。不同預算與不同 E 不合成一
 
 ## 7. 中斷後續跑與再次執行
 
+### 依 epoch 自動儲存進度（2026-12-16 新增）
+
+```powershell
+# 每 5 個有效 epoch 儲存 source 與 E7 target 的訓練進度。
+.venv-masking/Scripts/python.exe -m scripts.run_all_benchmarks --save-every-epochs 5
+
+# 中斷／重新開機後，仍使用原本 batch 目錄。
+.venv-masking/Scripts/python.exe -m scripts.run_all_benchmarks --resume results/batches/<timestamp>-smoke
+```
+
+也能在 JSON 設定 `"checkpoint_every_epochs": 5`，或於單獨 benchmark CLI 使用
+`python -m benchmarks --save-every-epochs 5 ...`。存檔頻率可以在 resume 時調整；
+它不更動模型／資料／masking 設定。
+
+- 有效 epoch = `processed_graphs / 該 cohort 的 unique training pairs`。因 loader 以 replacement
+  抽樣，這是資料量等效的 epoch，不表示每張圖剛好看過一次。E4 subset、E7 target 各按自己的資料量計算。
+- 跨過間隔的第一個完整 update 會保存；最後一步與 validation checkpoint 也會保存，
+  因此可能比設定的 epoch 間隔更頻繁。未設定時保留 source 原本每步保存，E7 target 預設每 epoch 保存。
+- 保存模型、optimizer、step/epoch、亂數／資料流恢復所需資訊、訓練時間與設定 fingerprint。
+  E7 現在也能從未完成的 target training 中途繼續，不必整段重來。
+- 寫入採同目錄暫存檔 → flush/fsync → 回讀 SHA256 校驗 → 原子切換進度；驗證失敗時
+  不替換舊的安全進度。切換成功後才刪除舊權重，預設每個 run **只保留最新一份**。
+- Source 在 `training/<run_id>/` 保留最新 `stepN.ckpt` 與 `resume.pkl`；target 訓練中保留
+  最新 `target-stepN.ckpt` 與 `target_resume.pkl`，完成後只留 `target.ckpt`，進度指標同步指向它。
+  預設不再累積 `.previous.pkl` 或早期 step 檔。正在寫入／尚未完成提交時可暫時有新舊兩份。
+- 只清理該 run 直接目錄內的編號 checkpoint，不動其他 run、外部 checkpoint 或歷史 CSV／圖表。
+  已有舊檔會在下一次成功提交／恢復清理時移除；舊權重刪除後不能再載入早期模型。
+- JSON 的 `checkpoint_retention` 預設是 `latest`，checkpoint selection 使用 `last`。
+  研究若明確需要 `best_validation`，需設定 `checkpoint_retention: "all"`，否則會拒絕衝突設定；
+  不會偷偷將「最佳驗證」改成「最後一步」。`all` 才會保留歷史權重及 previous progress。
+- 恢復時會移除尚未提交的 metric rows，並處理最後一行被截斷的 JSONL，避免重複 step。
+  中斷後只能回到最近**成功完成**的存檔，之後未存的更新仍須重跑；硬碟實體故障不能靠軟體存檔保證。
+
+程式位置：`common/progress.py`（epoch 邊界、atomic write／回讀校驗、latest retention、metric recovery）、
+`training/ckpt_utils.py`（原格式 checkpoint 安全寫入）、`benchmarks/training.py`（source）、
+`benchmarks/transfer.py`（E7 中途恢復）、`benchmarks/config.py`（設定）與批次 CLI。
+
+目前完整回歸驗證為 **189 passed、1 skipped**（2026-12-16）。測試包含 epoch 邊界、
+source/target 中斷後 params 與 optimizer 完全一致、凍結 encoder 不變、latest-only 實際檔案數、
+新檔回讀失敗保留舊檔、大型 PickleBuffer、安全清理範圍、metric 尾端修復與 CLI 設定。
+保留歷史／損壞回退的測試明確使用 `checkpoint_retention: "all"`，不代表 latest 模式另留舊副本。
+測試只執行小模型更新及模擬中斷，未執行完整模型訓練，也未真的關閉電腦電源。
+
+### 批次結果與明確重跑
+
 ```powershell
 # 使用先前 console.log 顯示的完整 batch 目錄。
 .venv-masking/Scripts/python.exe -m scripts.run_all_benchmarks --resume results/batches/<timestamp>-smoke
@@ -251,6 +296,7 @@ paired M0 N、objective difference 與 CI。不同預算與不同 E 不合成一
 - `benchmarks/archive.py`：原始結果快照與數字結論。
 - `benchmarks/figures.py`：PNG/SVG/PDF 圖表。
 - `requirements-benchmark-batch.txt`：含 Matplotlib 的安裝清單。
+- `common/progress.py`、`tests/test_epoch_checkpoints.py`：epoch 自動存檔、安全寫入與中斷續訓驗證。
 - `tests/test_benchmark_batch.py`：228 組計畫、圖表／數值保存、baseline pairing、resume、
   舊快照不變、full guard、設定隔離及日誌結束行為。
 

@@ -57,7 +57,7 @@ class Tee:
 
 def _comparison_config(config):
     return {key: value for key, value in config.to_dict().items()
-            if key not in ('output', 'resume', 'skip_completed', 'fail_fast', 'full_training')}
+            if key not in ('output', 'resume', 'skip_completed', 'fail_fast', 'full_training', 'checkpoint_every_epochs')}
 
 
 def build_config(args):
@@ -79,6 +79,8 @@ def build_config(args):
         options['curriculum'] = {'off': [False], 'on': [True], 'both': [False, True]}[args.curriculum]
     if args.backend:
         options['backend'] = args.backend
+    if getattr(args, 'save_every_epochs', None) is not None:
+        options['checkpoint_every_epochs'] = args.save_every_epochs
     options.update(output=str(root), resume=True, skip_completed=not args.rerun_completed,
                    fail_fast=args.fail_fast)
     if args.allow_full_training:
@@ -95,7 +97,7 @@ def build_config(args):
 
 def _snapshot_sources(root):
     directory = root / 'source_snapshot'
-    for folder in ('benchmarks', 'masking', 'training', 'models', 'modules', 'data', 'helpers', 'scripts'):
+    for folder in ('benchmarks', 'masking', 'training', 'models', 'modules', 'data', 'helpers', 'scripts', 'common'):
         for source in sorted((ROOT / folder).rglob('*.py')):
             target = directory / source.relative_to(ROOT)
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -228,6 +230,8 @@ def main(argv=None):
     parser.add_argument('--strategy', nargs='+', choices=METHODS + ['M0_matched'])
     parser.add_argument('--experiment', nargs='+', choices=EXPERIMENTS)
     parser.add_argument('--seed', nargs='+', type=int)
+    parser.add_argument('--save-every-epochs', type=float,
+                        help='Save source/target progress every N effective epochs; keep validation/final saves')
     parser.add_argument('--curriculum', choices=['off', 'on', 'both'])
     parser.add_argument('--backend', choices=['real', 'mock'])
     parser.add_argument('--plot-formats', nargs='+', choices=['png', 'svg', 'pdf'], default=['png', 'svg', 'pdf'])

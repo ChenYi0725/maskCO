@@ -38,6 +38,8 @@ class BenchmarkConfig:
     train_steps: int = 2
     batch_size: int = 2
     validation_every: int = 1
+    checkpoint_every_epochs: float | None = None
+    checkpoint_retention: str = 'latest'
     learning_rate: float = 1e-3
     optimizer_type: str = 'adamw'
     weight_decay: float = 1e-4
@@ -81,6 +83,13 @@ class BenchmarkConfig:
     evaluation_split: str = 'test'
 
     def __post_init__(self):
+        if self.checkpoint_retention not in ('latest', 'all'):
+            raise ValueError('checkpoint_retention must be latest or all')
+        if self.checkpoint_selection == 'best_validation' and self.checkpoint_retention == 'latest':
+            raise ValueError('best_validation requires checkpoint_retention=all; latest-only supports last selection')
+        import math
+        if self.checkpoint_every_epochs is not None and (not math.isfinite(self.checkpoint_every_epochs) or self.checkpoint_every_epochs <= 0):
+            raise ValueError('checkpoint_every_epochs must be finite and positive')
         if self.profile not in ('smoke', 'screening', 'full') or self.backend not in ('real', 'mock'):
             raise ValueError('Invalid profile/backend')
         if self.backend=='mock' and self.profile!='smoke':

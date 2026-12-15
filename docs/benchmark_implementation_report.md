@@ -175,8 +175,11 @@ docs/benchmark_implementation_report.md
    不以 placeholder 數值宣稱完成研究。
 3. Python inference 是公開的可攜 adapter。正式論文主表若要求原生推論，必須先編譯原
    extension 並固定 native policy；未支援 warm/context/stochastic 模式需明確另列 adapter。
-4. Target mid-update optimizer resume 尚未提供；已完成且 hash 正確的 target subrun 可重用。
-   Source resume 已有 exact regression。多 device/GPU 框架路徑未在本機正式驗證。
+4. 2026-12-16 已新增 target 中途 optimizer resume 與 source/target epoch 存檔：
+   暫存檔 fsync／回讀 SHA256 校驗後原子替換；目前預設 latest-only，成功提交才清除舊權重，
+   明確設定 all 才保留 previous progress；另有 metric tail recovery。
+   Source 與 frozen-encoder target 中斷後恢復已核對 params/optimizer 與連續訓練一致。
+   多 device/GPU 框架路徑未在本機正式驗證。
 5. Peak memory 目前在無可攜 counter 的環境明確是 null 並附 reason；未填假 0。
 6. Large references 需既有 validated manifest 或明確設定本機 external solver；不自動下載。
    Solver proof/provenance 必須真實；無可靠 reference 的 cell 保留 missing_reference。

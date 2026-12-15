@@ -9,6 +9,9 @@ class CheckpointRegistry:
     def entries(self):
         return read_json(self.path) if self.path.exists() else []
 
+    def retain_latest(self, run_id, step):
+        write_json(self.path, [r for r in self.entries() if r['run_id'] != run_id or r['step'] == step])
+
     def register(self, run_id, path, step, data_hash, method_hash, validation_gap=None, **metadata):
         row = dict(run_id=run_id, path=str(Path(path).resolve()), sha256=file_hash(path), step=step,
                    data_hash=data_hash, method_hash=method_hash, validation_gap=validation_gap, **metadata)

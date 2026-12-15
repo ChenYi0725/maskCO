@@ -154,11 +154,17 @@ hash；cohort 也記錄 runtime versions/device。Checkpoint resolver 驗證檔�
 或 best_validation，不能依 test 選 checkpoint。Target checkpoint 有 role/task/policy，
 不應當作 MIS source 假冒原訓練方法。外部 checkpoint 沒有訓練曲線時 E2 明確 unsupported。
 
+目前預設 `checkpoint_retention=latest`：新檔回讀／SHA256 驗證、進度提交成功後清除舊權重，
+每個 run 只留最新模型；報表與數字歷史仍保存。`best_validation` 必須明確設定 retention=all，
+避免只有最新權重卻誤稱最佳驗證模型。寫入途中可能暫時並存新舊檔，驗證失敗不刪舊安全檔。
+
 Source callback 保存原格式 checkpoint，另以 resume.pkl 保存 JAX key、NumPy state 經原
 checkpoint 保存、累積 training/validation 時間、最後已提交 step。中斷後不重複 metric step。
 PairedLoader 由 absolute step 重新建立資料流。預設 CLI 的歷史 M0 resume RNG 語意不改動。
 Target subruns 對已完成、hash 正確的 target checkpoint 可重用；未提交完成的 target subrun
-重跑，不宣稱可在 target optimizer update 中途精確接續。
+現在亦會依 epoch 間隔保存中途 checkpoint，恢復 optimizer 與資料／mask stream。
+使用 `--save-every-epochs 5` 或 JSON 的 `checkpoint_every_epochs` 設定，詳見
+[自動存檔與續訓](implementation_map_and_batch_runs.md#7-中斷後續跑與再次執行)。
 
 同一資料、相同 code/runtime/config/device topology 才保證 cache/resume 相容。
 程式或設定變更會形成新的 cohort，不把不同 revision 的結果混成同一 paired comparison。

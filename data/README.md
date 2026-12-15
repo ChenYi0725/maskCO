@@ -23,6 +23,21 @@ done
 
 **MIS**
 
+可直接下載已轉好的 NPZ：[官方 MIS 檔案目錄](https://huggingface.co/datasets/Rick242420/MaskCO/tree/main/mis)。
+
+| 分布 | 訓練圖檔 | 訓練解答檔 |
+|---|---|---|
+| RB 200–300 | `rb_200_300_train.npz` | `rb_200_300_train_labels.npz` |
+| ER 700–800 | `er_700_800_train_repaired.npz` | `er_700_800_train_repaired_labels.npz` |
+
+2026-12-16 確認目錄提供上述四個檔案。圖與 labels 必須成對下載；下載這些 NPZ
+不必再做下方的原始格式轉換。RB 訓練圖約 526 MB、labels 約 1.76 MB；ER 圖約 12 GB，
+labels 約 8.75 MB（容量以網站為準）。不要為了 MIS 另外下載整個含 TSP/CVRP 的資料庫。
+參考檔案來源也可使用本頁開頭的百度備份連結。
+
+一般 MIS 訓練以 `--data` 指定圖、`--label` 指定 labels。Benchmark 正式實驗還需
+獨立 train/validation/test/confirmation split 與 manifest；下載訓練檔並不代表自動完成切分。
+
 For the original data, follow the instructions at https://github.com/Thinklab-SJTU/Fast-T2T/tree/main/data. Then execute:
 
 ```

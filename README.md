@@ -10,6 +10,17 @@ python -m scripts.run_all_benchmarks --dry-run
 python -m scripts.run_all_benchmarks
 ```
 
+每隔指定 epoch 自動保存訓練進度，重新開機後接續同一 batch：
+
+```sh
+python -m scripts.run_all_benchmarks --save-every-epochs 5
+python -m scripts.run_all_benchmarks --resume results/batches/<batch-directory>
+```
+
+Source 與 E7 target 都保存模型／optimizer／步數與恢復狀態；新檔回讀校驗成功後原子切換，
+每個 run 預設只保留最新權重及進度，歷史圖表和數字報告仍保留。
+Validation 與訓練結束也會存檔；有效 epoch 定義與檔案位置見上述操作文件。
+
 每個組合都立即保存原始數據、CSV/JSON/Markdown 數字結論與 PNG/SVG/PDF 圖表快照；
 新執行建立獨立時間戳目錄，明確重跑也保留先前結果。
 完整實作索引、程式行號、存檔結構與 resume 指令見

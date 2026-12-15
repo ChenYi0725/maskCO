@@ -26,11 +26,8 @@ def file_hash(path):
 
 
 def write_json(path, value):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + '.tmp')
-    temporary.write_text(json.dumps(value, indent=2, sort_keys=True, allow_nan=False), encoding='utf-8')
-    os.replace(temporary, path)
+    from common.progress import atomic_write
+    atomic_write(path, lambda stream: json.dump(value, stream, indent=2, sort_keys=True, allow_nan=False), binary=False)
 
 
 def read_json(path):
@@ -74,7 +71,7 @@ def environment():
     return dict(python=sys.version, platform=platform.platform(),packages=packages,devices=[str(d) for d in jax.devices()],git_commit=git('rev-parse', 'HEAD'),
                 git_dirty=bool(git('status', '--porcelain')), code_hash=digest([
                     (str(p.relative_to(root)), file_hash(p))
-                    for folder in ('benchmarks', 'masking', 'training', 'models', 'modules')
+                    for folder in ('benchmarks', 'masking', 'training', 'models', 'modules', 'common')
                     for p in sorted((root / folder).rglob('*.py'))]))
 
 

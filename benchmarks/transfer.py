@@ -9,9 +9,31 @@ import numpy as np
 from .common import digest, Unsupported, append_jsonl, stream_seed
 from .datasets import adjacency, generate_graph, make_record, nested_subsets,graph_stats,validate_manifest
 from .metrics import feasible, gap
+from common.progress import load_progress, save_progress, epoch_checkpoint_due, sync_file, restore_metrics, prune_checkpoints, previous_path
 
 
 ENCODER_KEYS = ('encoder', 'init_proj')
+
+
+def finalize_latest_target(root):
+    """After the final checkpoint/metadata commit, retire numbered recovery files."""
+    from .common import file_hash
+    from .training import validate_progress_checkpoint
+    root = Path(root)
+    pointer = root / 'target_resume.pkl'
+    final = root / 'target.ckpt'
+    try:
+        state = load_progress(pointer, validate_progress_checkpoint)
+    except ValueError:
+        state = None  # The independently verified completed target is authoritative.
+    if state is not None:
+        state.update(checkpoint=str(final), checkpoint_sha256=file_hash(final))
+        save_progress(pointer, state, validate_progress_checkpoint)
+    else:
+        for obsolete in (pointer, previous_path(pointer)):
+            if obsolete.exists():
+                obsolete.unlink()
+    prune_checkpoints(root, final, target=True)
 
 
 def target_record(record, task):
@@ -113,7 +135,7 @@ def finetune(config, source_params, data, policy, seed, output, validation=None)
     from flax import nnx
     from models import MISModelConfig
     from training.mis_masking import mask_mis_labels_bernoulli
-    from .training import PairedLoader
+    from .training import PairedLoader, validate_progress_checkpoint
     from .common import read_json,file_hash
     root=Path(output)
     if config.resume and (root/'target.json').exists() and (root/'target.ckpt').exists():
@@ -121,6 +143,8 @@ def finetune(config, source_params, data, policy, seed, output, validation=None)
         if info.get('checkpoint_sha256')==file_hash(root/'target.ckpt'):
             from training import load_ckpt
             params,_,_,saved_mc,_,_=load_ckpt(str(root/'target.ckpt'))
+            if config.checkpoint_retention == 'latest':
+                finalize_latest_target(root)
             return nnx.merge(nnx.graphdef(saved_mc.construct_model()),params),info
     if policy not in ('scratch','frozen_encoder','finetune','full_pretrained'):
         raise Unsupported(f'Unknown transfer policy: {policy}')
@@ -144,7 +168,32 @@ def finetune(config, source_params, data, policy, seed, output, validation=None)
     before = encoder_hash(params)
     tx = optax.adamw(config.learning_rate, weight_decay=1e-4)
     opt = tx.init(params)
-    loader = PairedLoader(data,config.batch_size,seed)
+    progress_path = root / 'target_resume.pkl'
+    fingerprint = digest(dict(model=vars(mc), policy=policy, seed=seed, steps=config.transfer_steps,
+        batch_size=config.batch_size, learning_rate=config.learning_rate,
+        train=[(r['graph_id'], r['reference']) for r in data],
+        validation=[(r['graph_id'], r['reference']) for r in (validation or [])],
+        validation_every=config.target_validation_every, target_gap=config.target_gap,
+        source_encoder=encoder_hash(source_params) if policy!='scratch' else None))
+    state = load_progress(progress_path, validate_progress_checkpoint) if config.resume else None
+    start_step = 0
+    update_seconds = validation_seconds = 0.
+    if state is not None:
+        if state['config_hash'] != fingerprint:
+            raise ValueError('Target progress configuration mismatch')
+        from training import load_ckpt
+        params, opt, np_state, saved_mc, _, start_step = load_ckpt(state['checkpoint'], optimizer=tx)
+        if opt is None:
+            raise ValueError('Cannot restore target optimizer state')
+        graphdef = nnx.graphdef(saved_mc.construct_model())
+        np.random.set_state(np_state)
+        before = state['encoder_hash_before']
+        scratch_encoder = state['scratch_encoder_hash']
+        target_decoder_hash = state['target_decoder_initialization_hash']
+        update_seconds, validation_seconds = state['training_seconds'], state['validation_seconds']
+    metrics_path = root / 'transfer_train_metrics.jsonl'
+    validation_history = restore_metrics(metrics_path, start_step)
+    loader = PairedLoader(data,config.batch_size,seed,start_step)
     def update(params,opt,nodes,edges,labels,key):
         from helpers.mis_transform import edges2adj
         key,time_key,mask_key,encode_key = jax.random.split(key,4)
@@ -169,9 +218,7 @@ def finetune(config, source_params, data, policy, seed, output, validation=None)
         return optax.apply_updates(params,updates),opt,loss
     update = jax.jit(update)
     start = time.perf_counter()
-    update_seconds = validation_seconds = 0.
-    validation_history = []
-    for step in range(config.transfer_steps):
+    for step in range(start_step, config.transfer_steps):
         update_started = time.perf_counter()
         nodes,edges,labels = next(loader)
         params,opt,loss = update(params,opt,jnp.asarray(nodes),jnp.asarray(edges),jnp.asarray(labels),
@@ -194,8 +241,30 @@ def finetune(config, source_params, data, policy, seed, output, validation=None)
         metric=dict(step=step+1,loss=float(loss),training_seconds=update_seconds,validation_seconds=validation_seconds,
                     policy=policy,task=data[0]['task'],training_seed=seed,validation_objective=float(np.mean(objectives)) if objectives else None,
                     validation_gap=float(np.mean(gaps)) if gaps else None,split='validation')
+        metric['epoch'] = (step+1)*config.batch_size/len(data)
+        should_save = (epoch_checkpoint_due(step+1, len(data), config.batch_size,
+                            config.checkpoint_every_epochs if config.checkpoint_every_epochs is not None else 1.,
+                            final_step=config.transfer_steps)
+                       or (validation and (step+1)%config.target_validation_every == 0))
+        metric['checkpoint_saved'] = bool(should_save)
         validation_history.append(metric)
-        append_jsonl(Path(output)/'transfer_train_metrics.jsonl',metric)
+        append_jsonl(metrics_path,metric)
+        if should_save:
+            from training import save_ckpt
+            from training.TrainConfig import TrainConfig
+            path = root / f'target-step{step+1}.ckpt'
+            save_ckpt(params,opt,np.random.get_state(),mc,
+                      TrainConfig(num_steps=config.transfer_steps,batch_size=config.batch_size,
+                                  peak_lr=config.learning_rate,target_disruption=None),step+1,savepath=str(path))
+            sync_file(metrics_path)
+            save_progress(progress_path,dict(checkpoint=str(path),checkpoint_sha256=file_hash(path),
+                config_hash=fingerprint,step=step+1,epoch=metric['epoch'],
+                training_seconds=update_seconds,validation_seconds=validation_seconds,
+                encoder_hash_before=before,scratch_encoder_hash=scratch_encoder,
+                target_decoder_initialization_hash=target_decoder_hash),validate_progress_checkpoint,
+                keep_previous=config.checkpoint_retention == 'all')
+            if config.checkpoint_retention == 'latest':
+                prune_checkpoints(root, path, target=True)
     after = encoder_hash(params)
     if policy == 'frozen_encoder' and before != after:
         raise RuntimeError('Frozen encoder changed')
@@ -220,4 +289,6 @@ def finetune(config, source_params, data, policy, seed, output, validation=None)
     from .common import write_json
     metadata['checkpoint_sha256']=file_hash(root/'target.ckpt')
     write_json(root/'target.json',metadata)
+    if config.checkpoint_retention == 'latest':
+        finalize_latest_target(root)
     return nnx.merge(graphdef,params), metadata
