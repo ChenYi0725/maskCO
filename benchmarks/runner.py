@@ -14,7 +14,7 @@ from .datasets import (prepare, adjacency, nested_subsets, reference_tier, greed
 from .metrics import feasible, gap, diversity, refinement, jaccard, time_to_target, gap_integral
 from .checkpoints import CheckpointRegistry
 from .inference import ModelSolver, MockSolver
-from .experiments import evaluation_cases, context_cases
+from .experiments import evaluation_cases, context_cases, evaluation_records
 from .reporting import summarize
 
 
@@ -282,7 +282,7 @@ class Runner:
                 if experiment=='E3' and condition['start']=='stream' and result.get('solution') is not None:
                     stream_solutions[case['stream_id']]=np.array(result['solution'],bool)
                 extras=dict(unique_training_pairs=source['unique_pairs'],data_fraction=fraction,reference_tier=tier,**initial_extra)
-                for name in ('perturbation','repair','conditional_reference'):
+                for name in ('perturbation','repair','conditional_reference','conditional_reference_info'):
                     if name in case:
                         extras[name]=case[name]
                 if initial is not None and result.get('solution') is not None:
@@ -290,36 +290,23 @@ class Runner:
                         extras.update(refinement(int(np.sum(initial)),result['objective'],r['reference_value']))
                         extras['solution_jaccard_change']=jaccard(initial,result['solution'])
                     if experiment=='E10':
-                        extras['conditional_gap']=gap(result['objective'],case.get('conditional_reference'))['gap']
+                        conditional_info=case.get('conditional_reference_info') or {}
+                        conditional_metrics=gap(result['objective'],case.get('conditional_reference'),
+                                                proven_optimal=conditional_info.get('proven_optimal',False))
+                        extras['conditional_gap']=conditional_metrics['gap']
+                        extras['conditional_gap_type']=conditional_metrics['gap_type']
                 if result.get('trace'):
                     horizon=case.get('seconds_budget',result['runtime_seconds'])
                     target=r['reference_value']*(1-c.target_gap/100)
                     extras['time_to_target']=time_to_target(result['trace'],target,horizon)
                     extras.update(gap_integral(result['trace'],r['reference_value'],horizon))
-                if experiment=='E13' and condition['pattern']=='disjoint':
-                    values=[]
-                    component_objectives=[]
-                    component_nfe=0
-                    size=condition['block_size']
-                    for block in range(condition['blocks']):
-                        component=a[block*size:(block+1)*size,block*size:(block+1)*size]
-                        values.append(int(exact_mis(component,max_nodes=c.exact_limit)[0].sum()))
-                        split_result=solver.solve(component,stream_seed(metadata['training_seed'],'component',[r['graph_id'],block]),
-                                                  nfe_budget=max(2,case['nfe_budget']//condition['blocks']))
-                        component_objectives.append(split_result['objective'])
-                        component_nfe+=split_result['nfe']
-                    extras['component_optimum_sum']=sum(values)
-                    extras['exact_additivity_verified']=sum(values)==r['reference_value']
-                    extras.update(component_solution_objective=sum(component_objectives),component_nfe_total=component_nfe,
-                                  decomposition_gap=gap(sum(component_objectives),r['reference_value'])['gap'],
-                                  component_budget_note='Supplemental per-component allocation; actual total NFE separately recorded')
                 self.record_result(directory,metadata,r,condition,result,**extras)
             except Exception as exc:
                 self.record_result(directory,metadata,r,condition,dict(status=failure_status(exc),failure_reason=str(exc),feasible=False))
                 if c.fail_fast:
                     raise
         if experiment=='E1':
-            for r in [r for r in self.records if r['split']==c.evaluation_split]:
+            for r in evaluation_records(c,self.records,'E1'):
                 for baseline in ('min_degree_greedy','local_search'):
                     started=time.perf_counter()
                     x=greedy(adjacency(r)) if baseline=='min_degree_greedy' else local_search(adjacency(r),seed=metadata['training_seed'])
@@ -369,7 +356,8 @@ class Runner:
             target_gap=self.config.target_gap,target_source=self.config.target_source,history=metrics))
 
     def transfer(self,directory,metadata,source):
-        from .transfer import target_data,finetune,solve_target,project,target_record
+        from .transfer import target_data,finetune,solve_target,project,target_record,cover_from_mis_result
+        from .metrics import objective
         from flax import nnx
         from training import load_ckpt
         c=self.config
@@ -380,7 +368,7 @@ class Runner:
             try:
                 data=target_data(c,task,self.records)
             except Unsupported as exc:
-                # A job-level blocker file is retained instead of inventing MaxCut scores.
+                # Unknown target tasks remain explicit blockers.
                 append_jsonl(directory/'unsupported.jsonl',dict(task=task,status='unsupported',reason=str(exc)))
                 continue
             write_json(directory/f'target-{task}-manifest.json',dict(graphs=data))
@@ -410,17 +398,26 @@ class Runner:
                             result=solve_target(model,r,stream_seed(metadata['training_seed'],'target_eval',r['graph_id']))
                         else:
                             x=project(adjacency(r),np.random.default_rng(metadata['training_seed']).random(r['N']),task)
-                            result=dict(solution=x.astype(int).tolist(),objective=int(x.sum()),feasible=True,status='completed',nfe=0,runtime_seconds=0.,mock=True)
+                            result=dict(solution=x.astype(int).tolist(),objective=objective(adjacency(r),x,task),feasible=True,status='completed',nfe=0,runtime_seconds=0.,mock=True)
                         self.record_result(directory,metadata,r,condition,result,transfer=info)
             # Direct equivalence reduction is a separate baseline, never a transfer gain.
             for r in test:
                 original_a=adjacency(r)
+                if task=='maxcut':
+                    # Zero-shot MIS scores projected into a cut; no equivalence claim.
+                    solver=self.solver(source)
+                    result=solve_target(nnx.merge(solver.graphdef,solver.params),r,
+                                        stream_seed(metadata['training_seed'],'cut_projection',r['graph_id'])) if c.backend=='real' else dict(
+                                            solution=project(original_a,np.arange(r['N']),'maxcut').astype(int).tolist(),
+                                            feasible=True,status='completed',nfe=0,runtime_seconds=0.,mock=True)
+                    result['objective']=objective(original_a,result['solution'],'maxcut')
+                    self.record_result(directory,metadata,r,dict(target=task,policy='direct_projection_baseline'),result)
+                    continue
                 mis_graph=~original_a if task=='maxclique' else original_a.copy()
                 np.fill_diagonal(mis_graph,False)
                 result=self.solver(source).solve(mis_graph,stream_seed(metadata['training_seed'],'reduction',r['graph_id']),nfe_budget=max(c.nfe_budgets))
                 if task=='mvc':
-                    result['solution']=(1-np.array(result['solution'])).tolist()
-                    result['objective']=sum(result['solution'])
+                    result=cover_from_mis_result(result,r['N'])
                 self.record_result(directory,metadata,r,dict(target=task,policy='direct_reduction_baseline'),result)
 
     def execute(self,experiment,strategy,curriculum,seed):

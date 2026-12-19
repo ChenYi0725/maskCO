@@ -15,7 +15,7 @@ def test_plan_full_guards_and_dry_run(tmp_path,capsys):
     c=BenchmarkConfig(profile='full',strategies=METHODS,curriculum=[False,True],seeds=[42,43,44])
     planned=plan(c)
     assert planned['shared_source_training_runs']==57
-    assert planned['evaluation_jobs']==12*57
+    assert planned['evaluation_jobs']==11*57
     assert planned['hardware_seconds_estimate'] is None
     with pytest.raises(ValueError,match='explicit'):
         Runner(replace(c,output=str(tmp_path/'full'))).run()
@@ -87,15 +87,15 @@ def test_all_real_experiments_end_to_end_and_freeze(tmp_path):
     by_id={r['experiment_id']:r for r in result}
     assert set(by_id)==set(EXPERIMENTS)
     assert all(r['status']=='completed' for r in result if r['experiment_id']!='E7'),[(r['experiment_id'],r['failure_reason']) for r in result]
-    assert by_id['E7']['status']=='partial'
+    assert by_id['E7']['status']=='completed'
     blockers=read_jsonl(tmp_path/'jobs'/by_id['E7']['job_id']/'unsupported.jsonl')
-    assert blockers[0]['task']=='maxcut'
+    assert not blockers
     e7=read_jsonl(tmp_path/'jobs'/by_id['E7']['job_id']/'instance_results.jsonl')
     frozen=[r for r in e7 if r['condition']['policy']=='frozen_encoder']
     assert frozen and all(r['transfer']['encoder_hash_before']==r['transfer']['encoder_hash_after'] for r in frozen)
     target_metrics=next((tmp_path/'transfer').glob('*/transfer_train_metrics.jsonl'))
     assert read_jsonl(target_metrics)[-1]['validation_objective'] is not None
-    for task in ('mvc','maxclique'):
+    for task in ('mvc','maxclique','maxcut'):
         matched=[r for r in e7 if r['task']==task and r['condition']['policy'] in ('frozen_encoder','finetune')]
         assert len({r['transfer']['target_decoder_initialization_hash'] for r in matched})==1
         scratch=[r for r in e7 if r['task']==task and r['condition']['policy']=='scratch']

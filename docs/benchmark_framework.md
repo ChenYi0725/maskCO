@@ -1,6 +1,6 @@
 # Benchmark framework 操作說明
 
-本框架實作 `MaskCO_benchmark_codex_handoff.md` 的 E1–E11 與 E13。
+本框架實作 `MaskCO_benchmark_codex_handoff.md` 的 E1–E11。
 E12 feasibility 是每項的共用檢查，不是獨立 job。預設僅執行 bounded smoke；
 不下載資料、不自動進行完整訓練，也不把 smoke/mock 數值當模型效能證據。
 
@@ -22,7 +22,7 @@ $py = '.venv-masking/Scripts/python.exe'
 ```
 
 Mock 不產生訓練 checkpoint 或 E2 曲線；E2 會是 unsupported，不能解讀成訓練效率測試通過。
-預設 E7 的 MaxCut 也明確標為 unsupported，因此整個 E7 job 是 partial，而非掩蓋子項。
+E7 已支援 MVC／MaxClique／MaxCut；MaxCut 使用 cut-edge objective 與 partition labels，並非 MIS 等價歸約。
 CPU 原生 decoding library 未安裝時，`original_native` 會回報 unsupported。
 
 ## 十二項實驗與實際功能
@@ -35,18 +35,15 @@ CPU 原生 decoding library 未安裝時，`original_native` 會回報 unsupport
 | E4 | stratified nested subsets、固定 updates 或 epochs、獨立圖數及 reuse | 100% cohort 重用 E1/E2；其他 subset 有各自 checkpoint |
 | E5 | expected-degree 與 fixed-p 分開的跨規模 zero-shot | 同一 source checkpoint；大圖必須提供 reference manifest |
 | E6 | ER/BA/WS/regular/SBM、degree matching 診斷與圖統計 | 同 N、零樣本、不偷偷 target fine-tune |
-| E7 | MVC/MaxClique native-label target adapters；scratch/frozen encoder/full encoder fine-tune；直接歸約基準 | 所有 source 方法共用 target M0、decoder 初始化、target 資料；scratch target checkpoint 跨 source 重用 |
+| E7 | MVC/MaxClique/MaxCut native-label adapters；scratch/frozen encoder/full encoder fine-tune；明確區分歸約與投影基準 | 所有 source 方法共用 target M0、decoder 初始化、target 資料；scratch target checkpoint 跨 source 重用 |
 | E8 | NFE、wall time、候選數 budgets、推論 mask ablation、anytime trace | 實際 encoder/decoder/probe 計數，warmup 分離、工作完成後同步檢查 timeout |
 | E9 | random-greedy/min-degree/local-search 初解、destroy/reconstruct、best incumbent | 初解不使用 reference；gain、gap closure、Jaccard change |
 | E10 | reference tiers 重訓、context retention/集中遮蔽/alternative context | clean checkpoint 共用；小圖 conditional optimum，大圖不冒充有 conditional reference |
 | E11 | B 候選、重複與失敗計數、best-of-B、Jaccard/Hamming、多樣性品質門檻 | 相同 temperature adapter，原始候選與 trace 全數保存 |
-| E13 | motif/block 組合、disjoint/chain/ring/tree/random wiring、component baseline | exact additivity 檢查；無 composition-trained source 時只稱 structural OOD exploratory |
 
 目前 E3 不支援增刪節點；node mapping 對 edge changes 是 identity。
 E3B fine-tuning 的基本元件與 E7 共用，但尚未提供獨立 adaptation-split 排程。
 E5 matched-scale scratch 上限為後續額外 cohort，未當作 zero-shot 結果。
-E13 不宣稱已完成所有 same-density/matched-degree composition 確認實驗；
-目前每個 cell 都保存 intra/cross-edge 與 block 設定，供後續建立嚴格控制組。
 
 單項指令範例（其他 E ID 可直接替換）：
 
@@ -56,7 +53,7 @@ E13 不宣稱已完成所有 same-density/matched-degree composition 確認實�
 & $py -m benchmarks --experiment E7 --strategy M0 --output .artifacts/benchmark-e7
 & $py -m benchmarks --experiment E11 --strategy M0 --output .artifacts/benchmark-e11
 # 各 ID 都可單獨執行；共用 output 才能重用 source/subset/tier checkpoints。
-foreach ($id in 'E1','E2','E3','E4','E5','E6','E7','E8','E9','E10','E11','E13') {
+foreach ($id in 'E1','E2','E3','E4','E5','E6','E7','E8','E9','E10','E11') {
     & $py -m benchmarks --config configs/benchmarks/smoke.json --experiment $id --output .artifacts/benchmark-selected
 }
 ```
@@ -116,7 +113,11 @@ E6 按實際 family/N 選取；缺失 cell 會回報 missing_reference，不自�
 # 接著使用 results/imported/dataset_manifest.json 作固定 manifest。
 ```
 
-對 large perturbed/composition/target graphs，可指定本機 reference solver：
+對 large perturbed/target graphs，可指定本機 reference solver：
+
+已內建 SciPy/HiGHS backend，可直接設定 `reference_solver: {"backend": "scipy_highs", "require_optimal": false}`，
+並用 `reference_cache` 指定跨批次的共用快取。E3 與 E10 conditional reference 接線已完成；
+安裝與執行範例、最優性限制見 [參考解操作說明](reference_solver.md)。
 
 ```json
 {
@@ -228,7 +229,7 @@ SVG 只呈現實際 conditional gap，coverage/CI 在 CSV；正式研究的 publ
 
 Full 設定預設 `full_training=false`；執行必須明確 `--allow-full-training`，本次未執行。
 57 個 source cohorts = 19 methods × 3 seeds；其餘 E 優先共用。E4/E10/E7 的額外 cohort
-成本會在 plan 列上界；target scratch 實際會重用，MaxCut 未支援也不會訓練。
+成本會在 plan 列上界；target scratch 實際會重用，三種 target 任務均有獨立訓練與評估。
 GPU 小時未知，不能把 CPU smoke latency 任意外推。
 
 `configs/benchmarks/full_plan.json` 是可檢查的研究計畫模板，不是經確認的最佳超參數。

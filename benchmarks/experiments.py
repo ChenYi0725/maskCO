@@ -1,12 +1,19 @@
-"""Declarative controlled cells for E1--E11 and E13; no model access to labels."""
+"""Declarative controlled cells for E1--E11; no model access to labels."""
 import numpy as np
 from .common import stream_seed
 from .datasets import (adjacency, generate_graph, make_record, perturb, repair, greedy, local_search,
                        reference_tier, exact_mis)
 
 
+def evaluation_records(config, records, experiment):
+    """Prepared OOD cohorts do not silently expand the ID experiments."""
+    return [r for r in records if r['split']==config.evaluation_split and
+            (not r['generator_params'].get('benchmark_scope') or
+             experiment in r['generator_params']['benchmark_scope'])]
+
+
 def evaluation_cases(experiment, config, records, seed):
-    base = [r for r in records if r['split'] == config.evaluation_split]
+    base = evaluation_records(config, records, experiment)
     train_ns=[r['N'] for r in records if r['split']=='train']
     if experiment in ('E1','E4'):
         base=[r for r in base if r['family']==config.source_family and min(train_ns)<=r['N']<=max(train_ns)]
@@ -29,10 +36,14 @@ def evaluation_cases(experiment, config, records, seed):
                         for update in range(config.update_stream):
                             change_seed = stream_seed(config.data_seed,'perturbation',[r['graph_id'],mode,rate,locality,update])
                             changed, info = perturb(current_graph,mode,rate,change_seed,locality,common)
+                            unchanged = np.array_equal(changed, a)
                             new = make_record(changed,r['split'],r['family'],change_seed,
                                               dict(parent=r['graph_id'],mode=mode,rate=rate,locality=locality,update=update),
                                               config.exact_limit,config.reference_timeout,parent_id=r['graph_id'],
-                                              reference_solver=config.reference_solver,reference_cache=__import__('pathlib').Path(config.output)/'references')
+                                              reference=r['reference'] if unchanged else None,
+                                              proven_optimal=r['proven_optimal'] if unchanged else False,
+                                              reference_provenance=r['reference_provenance'] if unchanged else None,
+                                              reference_solver=config.reference_solver,reference_cache=config.reference_cache or __import__('pathlib').Path(config.output)/'references')
                             initial, repair_info = repair(changed,common,stream_seed(seed,'repair',new['graph_id']))
                             for start in ('cold','warm','stream','greedy_repair'):
                                 yield cell(new,dict(mode=mode,rate=rate,locality=locality,update=update,start=start),
@@ -91,26 +102,11 @@ def evaluation_cases(experiment, config, records, seed):
             for count in config.diversity_candidates:
                 yield cell(r,dict(candidates=count),candidate_count=count)
         return
-    if experiment == 'E13':
-        for blocks in config.composition_blocks:
-            for i in range(config.test_graphs):
-                # Same block-generation RNG across patterns, different split/instances from source.
-                ds = stream_seed(config.data_seed,'composition',[blocks,i,config.evaluation_split])
-                for pattern in config.composition_patterns:
-                    a,params = generate_graph(blocks*config.block_size,'composition',ds,pattern=pattern,
-                                              block_size=config.block_size,blocks=blocks)
-                    r = make_record(a,config.evaluation_split,'composition',ds,params,config.exact_limit,config.reference_timeout,
-                                    reference_solver=config.reference_solver,reference_cache=__import__('pathlib').Path(config.output)/'references')
-                    yield cell(r,dict(pattern=pattern,blocks=blocks,block_size=config.block_size,
-                                      interpretation='composition_trained' if config.source_family=='composition' else 'structural_OOD_exploratory'))
-        return
     raise ValueError(f'No evaluation cells for {experiment}')
 
 
 def context_cases(config, records, seed):
-    for r in records:
-        if r['split'] != config.evaluation_split:
-            continue
+    for r in evaluation_records(config, records, 'E10'):
         a = adjacency(r)
         for kind in ('random','concentrated','alternative'):
             common = greedy(a,np.random.default_rng(stream_seed(seed,'context_initial',r['graph_id'])), min_degree=kind!='alternative')
@@ -124,9 +120,9 @@ def context_cases(config, records, seed):
                     ids = rng.permutation(ids)
                 initial = np.zeros(len(a),bool)
                 initial[ids[:count]] = True
-                conditional_value=None
-                if len(a)<=config.exact_limit:
-                    conditional, _ = exact_mis(a,initial,config.reference_timeout,config.exact_limit)
-                    conditional_value=int(conditional.sum())
+                from .reference_solver import conditional_reference
+                reference_info = conditional_reference(a, initial, config)
+                conditional_value = reference_info['value'] if reference_info else None
                 yield dict(record=r,condition=dict(phase='context',kind=kind,retention=retention),initial=initial,
-                           conditional_reference=conditional_value,preserve_context=True,nfe_budget=max(config.nfe_budgets))
+                           conditional_reference=conditional_value, conditional_reference_info=reference_info,
+                           preserve_context=True,nfe_budget=max(config.nfe_budgets))

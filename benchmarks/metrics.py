@@ -8,6 +8,8 @@ def feasible(adjacency, solution, task='mis'):
     if x.shape != (len(a),) or not np.isin(x, [0, 1]).all():
         return False
     x = x.astype(bool)
+    if task == 'maxcut':
+        return True  # Every binary assignment is a valid bipartition.
     if task == 'mis':
         return not bool(a[np.ix_(x, x)].any())
     if task == 'mvc':
@@ -16,6 +18,14 @@ def feasible(adjacency, solution, task='mis'):
         sub = a[np.ix_(x, x)]
         return bool((sub | np.eye(len(sub), dtype=bool)).all())
     return False
+
+
+def objective(adjacency, solution, task='mis'):
+    """Cut edges for MaxCut; selected vertices for the existing vertex tasks."""
+    a, x = np.asarray(adjacency, bool), np.asarray(solution, bool)
+    if task == 'maxcut':
+        return int(np.count_nonzero(np.triu(a, 1) & (x[:, None] != x[None, :])))
+    return int(x.sum())
 
 
 def gap(objective, reference, maximize=True, proven_optimal=False):

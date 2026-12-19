@@ -14,7 +14,7 @@ Benchmark 的腳本。程式位置以目前版本的函式名稱與行號標示�
 | 訓練整合 | 原 MIS train loop、可選 callback、分離 data/mask/budget RNG、續訓 | [training/train_mis.py](../training/train_mis.py):23，`train_mis()` |
 | 資料管理 | Manifest、content/group/split 隔離、生成器、reference、NPZ 匯入 | [benchmarks/datasets.py](../benchmarks/datasets.py):313，`prepare()` |
 | Checkpoint | 共用 source/target registry、hash 驗證、last/best-validation | [benchmarks/checkpoints.py](../benchmarks/checkpoints.py):5，`CheckpointRegistry` |
-| 實驗管理 | 12 項 E、控制條件、失敗狀態、source/subset/tier 重用 | [benchmarks/runner.py](../benchmarks/runner.py):56，`Runner` |
+| 實驗管理 | 11 項 E、控制條件、失敗狀態、source/subset/tier 重用 | [benchmarks/runner.py](../benchmarks/runner.py):56，`Runner` |
 | 指標與分析 | gap、feasibility、paired CI、anytime、多樣性、transfer、Pareto | [benchmarks/metrics.py](../benchmarks/metrics.py):6；[analysis.py](../benchmarks/analysis.py):9 |
 | 結果報告 | 原始 CSV/JSONL、summary、report、分析表 | [benchmarks/reporting.py](../benchmarks/reporting.py):22，`summarize()` |
 | 新增批次入口 | 每個方法跑每個 E，逐次保存、日誌、resume、版本檢查 | [scripts/run_all_benchmarks.py](../scripts/run_all_benchmarks.py):123，`run_batch()` |
@@ -66,7 +66,10 @@ fixed_budget、weighted/top-k、不放回抽樣、padding 排除、fallback 與 
 M18 關閉與開啟分開比較，因此主要方法共有 **1 + 9×2 = 19 組**；M0 不另外包 M18。
 M0_matched 是可選的額外對照，不包含在預設 19 組中。
 
-## 4. 12 項 Benchmark 的位置與支援範圍
+## 4. 11 項 Benchmark 的位置與支援範圍
+
+Server 完整資料與執行入口現為 [E1–E11 全套操作說明](server_all_benchmarks.md)：
+包含受控 E5/E6 資料生成、E7 三種任務及 GPU Attention 實際檢查。
 
 | E | 功能 | 主要位置 |
 |---|---|---|
@@ -81,14 +84,13 @@ M0_matched 是可選的額外對照，不包含在預設 19 組中。
 | E9 | 不同可行初解的 refinement、gain、gap closure | `experiments.py:78`、`metrics.py:36` |
 | E10 | reference tiers 與 context retention／conditional reference | `runner.py:204/461`、`experiments.py:110`、`datasets.py:452` |
 | E11 | B 候選、重複/失敗、多樣性、品質門檻 | `experiments.py:89`、`runner.py:230`、`metrics.py:71` |
-| E13 | motifs、block wiring、exact additivity、component baseline | `experiments.py:94`、`runner.py:290` |
 
-E12 feasibility 已是所有 E 的共用指標，不是遺漏。MaxCut 無 adapter，會如實標記
-unsupported；E7 因此可能是 partial。Mock 沒有實際訓練歷程，E2 會是 unsupported。
+E12 feasibility 已是所有 E 的共用指標，不是遺漏。E7 已支援 MVC／MaxClique／MaxCut；
+完整資料準備見 [Server 操作說明](server_all_benchmarks.md)。Mock 沒有實際訓練歷程，E2 會是 unsupported。
 圖表與數字報告仍會保存這些狀態，而不是捏造有效品質。
 
-目前限制仍包含 E3 node operations／E3B adaptation 排程、E13 第二階段嚴格 matched-density
-確認組、GPU/native 大規模效能測試等，詳見 [既有實作報告](benchmark_implementation_report.md)。
+目前限制仍包含 E3 node operations／E3B adaptation 排程、GPU/native 大規模效能測試等，
+詳見 [既有實作報告](benchmark_implementation_report.md)。
 Python adapter 用於可攜式測試，不宣稱與原生多步 solver 完全相同。
 
 ## 5. 新增的一鍵批次腳本
@@ -115,8 +117,8 @@ Python adapter 用於可攜式測試，不宣稱與原生多步 solver 完全相
 .venv-masking/Scripts/python.exe scripts/run_all_benchmarks.py
 ```
 
-**預設是小規模 smoke，不是完整訓練。** 預設展開 19 組方法 × 12 個 E × 1 seed，
-共 **228 個 Benchmark 組合**。實際順序為一個方法跑完全部 E，再換下一個方法。
+**預設是小規模 smoke，不是完整訓練。** 預設展開 19 組方法 × 11 個 E × 1 seed，
+共 **209 個 Benchmark 組合**。實際順序為一個方法跑完全部 E，再換下一個方法。
 每個 source cohort 會共用 checkpoint；E4 subset、E10 tier、E7 target 需要額外小規模更新。
 不是每項 Benchmark 都重新從頭訓練一份模型。
 
@@ -136,7 +138,7 @@ Python adapter 用於可攜式測試，不宣稱與原生多步 solver 完全相
 # 真實模型：兩個策略，各跑 E1/E2，全部輸出 PNG、SVG、PDF。
 .venv-masking/Scripts/python.exe -m scripts.run_all_benchmarks --strategy M0 M1 --curriculum off --experiment E1 E2
 
-# 僅驗證完整 12 項批次／存檔路徑。Mock 不代表模型品質結果。
+# 僅驗證完整 11 項批次／存檔路徑。Mock 不代表模型品質結果。
 .venv-masking/Scripts/python.exe -m scripts.run_all_benchmarks --backend mock --strategy M0 M1 --curriculum off
 
 # 多個獨立 training seeds；每個 seed 的輸出分開保存。
@@ -204,7 +206,7 @@ results/batches/<timestamp>-smoke/
   figures/                          整個 batch 的總圖表
 ```
 
-每個組合完成後立即匯出，不必等全部 228 項完成。Snapshot 會附同 seed 的 M0 baseline，
+每個組合完成後立即匯出，不必等全部 209 項完成。Snapshot 會附同 seed 的 M0 baseline，
 若有可比較資料才計算 paired common N／差異／95% CI；沒有 baseline 就保留 NA。
 Checkpoint binaries 與完整資料只在 shared root 保存一次，不複製數百份；各 attempt 保存
 原始結果副本、訓練指標及 checkpoint 路徑／hash。請整個 batch 目錄一起備份。
@@ -297,10 +299,10 @@ source/target 中斷後 params 與 optimizer 完全一致、凍結 encoder 不�
 - `benchmarks/figures.py`：PNG/SVG/PDF 圖表。
 - `requirements-benchmark-batch.txt`：含 Matplotlib 的安裝清單。
 - `common/progress.py`、`tests/test_epoch_checkpoints.py`：epoch 自動存檔、安全寫入與中斷續訓驗證。
-- `tests/test_benchmark_batch.py`：228 組計畫、圖表／數值保存、baseline pairing、resume、
+- `tests/test_benchmark_batch.py`：209 組計畫、圖表／數值保存、baseline pairing、resume、
   舊快照不變、full guard、設定隔離及日誌結束行為。
 
-本次只執行小範圍真實模型及 mock 整合驗證，不執行 228 組完整預設矩陣或 full profile。
+本次只執行小範圍真實模型及 mock 整合驗證，不執行 209 組完整預設矩陣或 full profile。
 完整回歸測試結果為 **170 passed、1 skipped**；Windows 快照提交調整後，另外重跑的
 5 項批次專用測試也全部通過。唯一 skip 是原有 M0 不包 M18 的測試組合。
 
@@ -309,7 +311,7 @@ source/target 中斷後 params 與 optimizer 完全一致、凍結 encoder 不�
 | 驗證 | 保存位置 | 結果 |
 |---|---|---|
 | M0/M1 真實模型，各 E1/E2 | `.artifacts/benchmark-batch-real-safe/20261215T134143.835003Z-smoke/` | 4/4 組完成且快照 hash 正確；PNG/SVG/PDF 各 14 份 |
-| M0/M1 mock，各全部 12 項 E | `.artifacts/benchmark-batch-matrix-safe/20261215T134144.371778Z-smoke/` | 24/24 組都有完整匯出；PNG/SVG/PDF 各 74 份 |
+| M0/M1 mock，歷史批次驗證 | `.artifacts/benchmark-batch-matrix-safe/20261215T134144.371778Z-smoke/` | 24/24 組都有完整匯出；PNG/SVG/PDF 各 74 份 |
 
 第二項 batch 為 partial，是因 mock E2 沒有 training curve、E7 包含未支援 MaxCut，
 不是圖表／數字匯出失敗；24 份 snapshot manifest 的全部檔案 hash 均已核對。

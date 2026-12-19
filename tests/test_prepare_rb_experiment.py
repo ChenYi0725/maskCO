@@ -51,6 +51,7 @@ def test_cli_writes_real_config(tmp_path, monkeypatch):
     main()
     cfg = json.loads(config.read_text())
     assert cfg['profile'] == 'screening' and cfg['source_family'] == 'rb'
-    assert len(cfg['strategies']) == 10 and len(cfg['experiments']) == 12
+    assert len(cfg['strategies']) == 10 and len(cfg['experiments']) == 11
     assert cfg['checkpoint_retention'] == 'latest'
+    assert cfg['reference_solver']['backend'] == 'scipy_highs'
     assert len(json.loads(manifest.read_text())['graphs']) == 9

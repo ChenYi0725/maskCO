@@ -2,10 +2,16 @@
 
 ## Benchmark framework
 
+**Server 一次準備並執行 E1–E11（含 E7 MVC／MaxClique／MaxCut）：**
+[完整操作說明](docs/server_all_benchmarks.md)。已下載完整 MIS 即不需其他資料集；
+新增流程產生受控 OOD、獨立 target 資料與參考解，保留原 RB 與 CLI。
+
+E3／E10 現已支援 SciPy/HiGHS 參考解、持久快取及 conditional gap：[求解器操作說明](docs/reference_solver.md)。
+
 Linux / Conda 使用官方 RB 真實資料：[執行與中斷恢復指令](docs/rb_linux_quickstart.md)。
 先執行 `python -m scripts.prepare_rb_experiment --data-dir ~/datasets/MaskCO/mis` 建立資料清單與 RB 設定。
 
-新的一鍵批次入口（預設 19 組方法 × 12 項 E，smoke 規模）：
+新的一鍵批次入口（預設 19 組方法 × 11 項 E，smoke 規模）：
 
 ```sh
 python -m pip install -r requirements-benchmark-batch.txt
@@ -29,7 +35,7 @@ Validation 與訓練結束也會存檔；有效 epoch 定義與檔案位置見�
 完整實作索引、程式行號、存檔結構與 resume 指令見
 [實作總覽與批次執行說明](docs/implementation_map_and_batch_runs.md)。
 
-已加入 E1–E11、E13 的統一實驗框架，包含資料 manifest、共用 checkpoint、validation
+已加入 E1–E11 的統一實驗框架，包含資料 manifest、共用 checkpoint、validation
 callback、逐圖指標、失敗狀態、paired CI 與報告。保留既有 train/eval CLI 與 M0 預設行為。
 完整操作、各 E 的支援範圍、資料準備與限制見 [Benchmark 操作說明](docs/benchmark_framework.md)。
 
@@ -44,7 +50,7 @@ python -m pytest tests -q
 ```
 
 Smoke 使用明確標示的合成小圖與 exact references。Screening/full 必須自行提供正式資料；
-full 需要額外明確啟用。Mock、缺失 reference/checkpoint、MaxCut 或 native adapter 未支援
+full 需要額外明確啟用。Mock、缺失 reference/checkpoint、native adapter 未支援
 的組合均有真實 status/reason，不會冒充完整 Benchmark 結果。此次實際執行結果見
 [Benchmark 實作報告](docs/benchmark_implementation_report.md)。
 

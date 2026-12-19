@@ -11,9 +11,9 @@ def test_default_plan_covers_all_strategies_and_experiments(tmp_path, capsys):
     path = tmp_path / 'plan.json'
     assert main(['--dry-run', '--plan-file', str(path), '--output', str(tmp_path / 'not-created')]) == 0
     plan = read_json(path)
-    assert plan['evaluation_jobs'] == 19 * 12
+    assert plan['evaluation_jobs'] == 19 * 11
     assert plan['shared_source_training_runs'] == 19
-    assert len({r['experiment_id'] for r in plan['jobs']}) == 12
+    assert len({r['experiment_id'] for r in plan['jobs']}) == 11
     assert not (tmp_path / 'not-created').exists()
     capsys.readouterr()
 

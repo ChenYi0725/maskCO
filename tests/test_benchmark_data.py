@@ -93,17 +93,6 @@ def test_conflict_stress_and_empty_graph():
     assert info['actual_count']==0
 
 
-def test_composition_additivity_and_same_block_instances():
-    d,params=generate_graph(9,'composition',42,pattern='disjoint',blocks=3,block_size=3)
-    c,other=generate_graph(9,'composition',42,pattern='chain',blocks=3,block_size=3)
-    assert params['motifs']==other['motifs']
-    for i in range(3):
-        sl=slice(3*i,3*i+3)
-        np.testing.assert_array_equal(d[sl,sl],c[sl,sl])
-    assert exact_mis(d)[0].sum()==sum(exact_mis(d[i:i+3,i:i+3])[0].sum() for i in (0,3,6))
-    assert np.triu(c,1).sum()==np.triu(d,1).sum()+2
-
-
 @pytest.mark.parametrize('task',['mvc','maxclique'])
 def test_reduction_correctness(task):
     a,p=generate_graph(8,'er',12,3)

@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field, asdict
 from .common import digest
 
-EXPERIMENTS = ['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E7', 'E8', 'E9', 'E10', 'E11', 'E13']
+EXPERIMENTS = ['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E7', 'E8', 'E9', 'E10', 'E11']
 METHODS = ['M0', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M12', 'M14', 'M16']
 
 
@@ -73,12 +73,11 @@ class BenchmarkConfig:
     transfer_fractions: list = field(default_factory=lambda: [1.])
     transfer_steps: int = 1
     target_validation_every: int = 1
-    composition_patterns: list = field(default_factory=lambda: ['disjoint', 'chain', 'ring', 'tree', 'random'])
-    composition_blocks: list = field(default_factory=lambda: [2])
-    block_size: int = 3
     exact_limit: int = 26
     reference_timeout: float = 5.
     reference_solver: dict | None = None
+    reference_cache: str | None = None
+    transfer_manifest: str | None = None
     bootstrap_samples: int = 300
     evaluation_split: str = 'test'
 
@@ -117,7 +116,7 @@ class BenchmarkConfig:
             raise ValueError('NFE must allow encoder+decoder; time budget must be positive')
         if not self.nfe_budgets or not self.diversity_candidates or not self.test_sizes:
             raise ValueError('NFE, candidate and size grids must be nonempty')
-        if any(x<1 for x in self.diversity_candidates+self.candidate_budgets+self.test_sizes+self.composition_blocks):
+        if any(x<1 for x in self.diversity_candidates+self.candidate_budgets+self.test_sizes):
             raise ValueError('Counts and sizes must be positive')
         if self.reference_timeout<=0 or self.bootstrap_samples<1 or self.warmup_calls<0:
             raise ValueError('Invalid solver/bootstrap/warmup controls')
@@ -134,9 +133,8 @@ class BenchmarkConfig:
             dims=self.model.get('embed_dim',8)
             dims=[dims] if isinstance(dims,int) else dims
             if (max(dims)>64 or sum(self.model.get('num_layers',[1,1]))>4 or self.transfer_steps>4 or
-                max(self.composition_blocks)*self.block_size>20 or
                 max(self.candidate_budgets or [1])>8 or max(self.time_budgets or [0])>.5):
-                raise ValueError('Smoke model/transfer/composition/time budget limits exceeded')
+                raise ValueError('Smoke model/transfer/time budget limits exceeded')
 
     def to_dict(self):
         return asdict(self)

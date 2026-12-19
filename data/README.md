@@ -23,6 +23,10 @@ done
 
 **MIS**
 
+要執行 E1–E11 與 E7 的 MVC／MaxClique／MaxCut，請使用 [Server 完整資料準備流程](../docs/server_all_benchmarks.md)。
+完整 MIS 下載後無需再抓其他資料集；流程會從官方 ER 建立 source holdout、受控 OOD 與獨立 target 資料。
+預設使用重新求解的 128 節點 ER 誘導子圖，與原始 700–800 節點設定清楚區分。
+
 可直接下載已轉好的 NPZ：[官方 MIS 檔案目錄](https://huggingface.co/datasets/Rick242420/MaskCO/tree/main/mis)。
 
 | 分布 | 訓練圖檔 | 訓練解答檔 |

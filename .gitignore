@@ -20,6 +20,8 @@ __jaxcache__
 .pytest_cache/
 .artifacts/masking/
 .artifacts/benchmark*/
+.artifacts/reference-cache/
 .artifacts/benchmark-*.json
 .artifacts/benchmark-*.txt
+.artifacts/benchmark-*.zip
 results/

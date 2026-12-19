@@ -5,7 +5,7 @@ import math
 import time
 import numpy as np
 from .common import digest, stream_seed, write_json, read_json, MissingReference,Unsupported
-from .metrics import feasible
+from .metrics import feasible, objective
 
 
 def adjacency(record):
@@ -108,7 +108,7 @@ def graph_stats(a):
                 components=components, clustering=float(np.mean(clustering)) if n else 0.)
 
 
-def generate_graph(n, family, seed, expected_degree=3., probability=None, pattern='chain', block_size=3, blocks=None):
+def generate_graph(n, family, seed, expected_degree=3., probability=None):
     rng = np.random.default_rng(seed)
     a = np.zeros((n, n), bool)
     d = min(max(0., expected_degree), max(0, n - 1))
@@ -166,77 +166,57 @@ def generate_graph(n, family, seed, expected_degree=3., probability=None, patter
         a = np.triu(rng.random((n, n)) < probabilities, 1)
         a |= a.T
         params.update(groups=2, p_within=min(1., base * 1.6), p_between=base * .4)
-    elif family == 'composition':
-        blocks = blocks or max(1, n // block_size)
-        if blocks * block_size != n:
-            raise ValueError('Composition N must equal blocks*block_size')
-        motifs = []
-        for b in range(blocks):
-            kind = rng.choice(['path', 'cycle', 'star', 'clique'])
-            motifs.append(str(kind))
-            offset = b * block_size
-            pairs = [(i, i+1) for i in range(block_size-1)]
-            if kind == 'cycle' and block_size > 2:
-                pairs += [(block_size - 1, 0)]
-            if kind == 'star':
-                pairs = [(0, i) for i in range(1, block_size)]
-            if kind == 'clique':
-                pairs = [(i, j) for i in range(block_size) for j in range(i+1, block_size)]
-            for i, j in pairs:
-                a[offset+i, offset+j] = a[offset+j, offset+i] = True
-        connections = []
-        if pattern in ('chain', 'ring'):
-            connections = [(i, i+1) for i in range(blocks-1)]
-            if pattern == 'ring' and blocks > 2:
-                connections += [(blocks-1, 0)]
-        elif pattern == 'tree':
-            connections = [((i-1)//2, i) for i in range(1, blocks)]
-        elif pattern == 'random':
-            pairs = [(i,j) for i in range(blocks) for j in range(i+1, blocks)]
-            connections = [pairs[i] for i in rng.choice(len(pairs), min(blocks-1, len(pairs)), replace=False)]
-        elif pattern != 'disjoint':
-            raise ValueError('Unknown composition pattern')
-        boundary = []
-        for i, j in connections:
-            u, v = i * block_size + int(rng.integers(block_size)), j * block_size + int(rng.integers(block_size))
-            a[u,v] = a[v,u] = True
-            boundary.extend([u,v])
-        params.update(pattern=pattern, blocks=blocks, block_size=block_size, motifs=motifs,
-                      boundary_nodes=sorted(set(boundary)), cross_edge_count=len(connections))
     else:
         raise ValueError(f'Unsupported graph family: {family}')
     return a, params
 
 
 def make_record(a, split, family, seed, params, exact_limit=26, timeout=5., parent_id=None, reference=None,
-                proven_optimal=False, reference_provenance=None,reference_solver=None,reference_cache=None):
+                proven_optimal=False, reference_provenance=None,reference_solver=None,reference_cache=None,task='mis'):
     a = np.asarray(a, bool)
     if not np.array_equal(a, a.T) or np.diag(a).any():
         raise ValueError('Manifest expects simple undirected graph')
     edges = edges_of(a)
     content = digest(dict(n=len(a), edges=edges))
-    solver_status, seconds = 'provided', None
+    solver_status, seconds, solver_info = 'provided', None, None
     if reference is None:
-        if len(a)<=exact_limit:
+        if task == 'maxcut':
+            from .reference_solver import cached_highs
+            if len(a)>exact_limit and not reference_solver:
+                raise MissingReference('Large MaxCut references require a configured solver')
+            solver=reference_solver or dict(backend='scipy_highs')
+            if solver.get('backend')!='scipy_highs':
+                raise ValueError('MaxCut requires scipy_highs; MIS external commands cannot label cuts')
+            reference,info=cached_highs(a,solver,timeout,reference_cache,task='maxcut')
+            solver_info=info
+            seconds,proven_optimal=info['seconds'],info['proven_optimal']
+            solver_status,reference_provenance=info['status'],info['provenance']
+        elif task != 'mis':
+            raise ValueError('Generate MIS/MaxCut references; MVC/Clique use explicit reductions')
+        elif len(a)<=exact_limit:
             reference, seconds = exact_mis(a, timeout=timeout, max_nodes=exact_limit)
             proven_optimal, solver_status, reference_provenance = True, 'optimal', 'exact_branch_and_bound'
         elif reference_solver:
             reference,info=external_reference(a,reference_solver,timeout,reference_cache)
+            solver_info = info
             seconds,proven_optimal=info['seconds'],info['proven_optimal']
             solver_status,reference_provenance=info['status'],info['provenance']
         else:
             raise MissingReference(f'N={len(a)} exceeds exact limit {exact_limit}; supply a validated manifest/reference solver')
-    if not feasible(a, reference):
+    if not feasible(a, reference,task):
         raise ValueError('Reference solution is infeasible')
     if reference_provenance is None:
         raise ValueError('External reference requires explicit provenance')
     reference = np.asarray(reference, bool)
-    return dict(task='mis', graph_id=digest([content, params]), content_hash=content, parent_id=parent_id,
+    record = dict(task=task, graph_id=digest([content, params] if task=='mis' else [content,params,task]), content_hash=content, parent_id=parent_id,
                 group_id=parent_id or content, split=split, N=len(a), E=len(edges), family=family,
                 seed=int(seed), generator_params=params, edges=edges, reference=reference.astype(int).tolist(),
-                reference_value=int(reference.sum()), reference_quality='proven_optimal' if proven_optimal else 'provided_reference',
+                reference_value=objective(a,reference,task), reference_quality='proven_optimal' if proven_optimal else 'provided_reference',
                 reference_provenance=reference_provenance, solver_status=solver_status, proven_optimal=proven_optimal,
                 reference_seconds=seconds, **graph_stats(a))
+    if solver_info is not None:
+        record['reference_solver_info'] = solver_info
+    return record
 
 
 def external_reference(a,solver,timeout,cache_dir=None):
@@ -245,6 +225,9 @@ def external_reference(a,solver,timeout,cache_dir=None):
     command argv templates: {graph}, {output}, {timeout}. No shell interpolation.
     Output JSON: solution, status, proven_optimal, provenance (all required).
     """
+    if solver.get('backend') == 'scipy_highs':
+        from .reference_solver import cached_highs
+        return cached_highs(a, solver, timeout, cache_dir)
     import subprocess
     import tempfile
     from .common import read_json,write_json,file_hash
@@ -300,7 +283,7 @@ def validate_manifest(records):
             mapping[key] = record['split']
         if not feasible(adjacency(record), record['reference'],record.get('task','mis')):
             raise ValueError('Infeasible reference in manifest')
-        if record['reference_value'] != sum(record['reference']):
+        if record['reference_value'] != objective(a,record['reference'],record.get('task','mis')):
             raise ValueError('Reference objective mismatch')
         if record.get('parent_id') in seen and record['parent_id'] in group_splits and group_splits[record['parent_id']] != record['split']:
             raise ValueError('Parent split leakage')
@@ -332,8 +315,7 @@ def prepare(config, path):
             for i in range(count):
                 for attempt in range(100):
                     seed = stream_seed(config.data_seed, split, [i, attempt])
-                    a, params = generate_graph(config.source_size, config.source_family, seed, config.expected_degree,
-                                               block_size=config.block_size)
+                    a, params = generate_graph(config.source_size, config.source_family, seed, config.expected_degree)
                     record = make_record(a, split, config.source_family, seed, params, config.exact_limit, config.reference_timeout)
                     if record['content_hash'] not in contents:
                         contents.add(record['content_hash'])

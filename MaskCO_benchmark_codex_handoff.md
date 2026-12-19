@@ -11,7 +11,7 @@
 - M18：Curriculum Wrapper，每個新策略均比較 static 與 curriculum；M18 不是新的互斥 masker。
 - M12 僅適用 MIS；其他任務需確認 masking 語意及支援狀態。
 
-本次實作 E1、E2、E3、E4、E5、E6、E7、E8、E9、E10、E11、E13，共 12 項。E12 Feasibility 不另設獨立實驗，但必須成為每一項的共用驗證指標；E14/E15 不另開實驗，仍記錄變異、失敗及資源消耗。第一階段以 MIS 為主，E7 延伸其他任務。所有建議超參數與實驗規模可配置，並非已確認能提升效能的設定。
+本次實作 E1、E2、E3、E4、E5、E6、E7、E8、E9、E10、E11，共 11 項。E12 Feasibility 不另設獨立實驗，但必須成為每一項的共用驗證指標；E14/E15 不另開實驗，仍記錄變異、失敗及資源消耗。第一階段以 MIS 為主，E7 延伸其他任務。所有建議超參數與實驗規模可配置，並非已確認能提升效能的設定。
 
 ## 2. Codex 實作要求
 
@@ -175,27 +175,14 @@ B. Context robustness（不重訓的推論實驗）
 - 產物：best-of-B curve、quality-diversity scatter、unique count 與高品質 diversity。
 - 驗收：手工重複集、同 objective 不同解、空集、無可行解、單一解、對稱等價情況。
 
-### E13 — Compositional Generalization（組合式／結構泛化）
-研究問題：模型能否將訓練時見過的局部決策模式組合成未見過的全域圖結構？
-- 與 E5/E6 區分：不只是圖變大或 family 不同；要明確控制局部 motif/block 的分布，改變其組合或連接方式。
-- 建立生成器：固定 block pool 的規格（path、cycle、star、clique 或從 ER/BA sampling 的小子圖；符合原 train 分布的 block 另測），訓練 graph 由固定數 block、已知 connection pattern 組合；測試：
-  A. 相同 N/blocks 數，未見的 block connection pattern（chain/ring/tree/bridge topology）。
-  B. 相同 block distribution，更多 blocks（組合 + 規模 shift，另列）。
-  C. 原子 motif 數量及 N 相近，但連接改為 randomized/matched-degree control。
-- Source 訓練組必須明確暴露於個別 block 類型；若原始 checkpoint 無此保證，原版測試只能稱 structural OOD exploratory，不宣稱已證明 compositional generalization。
-- Phase 1：使用小圖可證明 optimum，並使用 disjoint union 作 sanity check：MIS optimum(graph union)=各 independent component optimum 之和。比較逐 component 求解合併、整圖 MaskCO、greedy、M0。加入 cross-block edges 後一般不再可直接加總；重新以 exact/高品質 reference 求解。
-- Phase 2：相同 N、block count、intra-block density、cross-edge count，改變 block wiring；訓練/test 使用不同 block instances 與未見 composition pattern（共享生成規則而非相同 subgraph ID）；記錄 degree/density/local motif stats、跨區域邊界節點。
-- 指標：global optimum/reference gap、same-size ID vs unseen composition degradation、per-component decomposition gap（僅 disjoint union）、boundary conflict rate（raw output 如可取得）、feasibility、runtime；有正確 conditional reference 時可另測 block-level recovery。
-- 產物：composition pattern×mask matrix、block count curves、graph statistics/control summary。
-- 驗收：小圖 disjoint union exact additivity、加入 cross-block edge 後 reference 重算、來源 block split、防止 scale/density 混淆；不可將 graph partition 本身當作模型已學習可組合表徵的證據。
 
 ## 5. 實作架構與執行配置（建議，依 repo 適配）
 
 建立一組 runner 可統一處理以下生命週期：
 - prepare：資料/label/reference/split manifest
 - train：source checkpoint registry、E2 periodic validation
-- evaluate：E1/3/5/6/8/9/10B/11/13（有 composition-trained checkpoints 時）
-- retrain/subset：E4/E10A，E13 專門訓練
+- evaluate：E1/3/5/6/8/9/10B/11
+- retrain/subset：E4/E10A
 - transfer：E7/E3B
 - summarize：統計、表格、曲線、候選方法挑選報告
 
@@ -203,7 +190,7 @@ B. Context robustness（不重訓的推論實驗）
 
 ```yaml
 benchmark:
-  experiments: [E1, E2, E3, E4, E5, E6, E7, E8, E9, E10, E11, E13]
+  experiments: [E1, E2, E3, E4, E5, E6, E7, E8, E9, E10, E11]
   profile: smoke
   task: mis
   strategies: [M0, M1, M2, M3, M4, M5, M6, M12, M14, M16]
@@ -233,16 +220,16 @@ benchmark:
 |---|---|---|
 | 0 | smoke | 小圖，M0 與每個新 strategy 靜態/M18，所有 E 項的最小流程、CPU/GPU 可用時測試 |
 | 1 | E1/E2 | 19 組訓練，固定資料與 inference，保存共用 checkpoint/validation curves |
-| 2 | E3A/E5/E6/E8/E9/E10B/E11/E13 exploratory | 優先重用 Phase 1 checkpoint，不重新訓練；小規模 screening |
-| 3 | E4/E7/E10A/E13 confirmatory | M0 + 每項驗證指標最有潛力的 2–3 個策略（static/M18 分開）；需額外訓練，以受控子集先跑 |
+| 2 | E3A/E5/E6/E8/E9/E10B/E11 exploratory | 優先重用 Phase 1 checkpoint，不重新訓練；小規模 screening |
+| 3 | E4/E7/E10A confirmatory | M0 + 每項驗證指標最有潛力的 2–3 個策略（static/M18 分開）；需額外訓練，以受控子集先跑 |
 | 4 | Confirmation | 針對最有價值的研究問題做全量實驗、獨立 test/多 seed、必要的強 baseline 與 ablation |
 
 不同方向的最佳策略可能不同，不以單一 weighted score 直接排名。產出 method × benchmark 矩陣，包含效應量、CI、成本、相對 M0 改善與失敗率，找出 Pareto 候選。篩選需用 validation/screening set；正式 confirmation 才用未見資料。優先考慮改良幅度、可重現性、額外計算成本、研究問題是否具有明確機制及與現有文獻差異。不要預先假定 Heat Diffusion 或 M18 一定勝出。
 
 ## 7. 測試與交付驗收
 
-- 單元測試：metric 公式、最優/參考值區分、負 gap、0 分母、feasibility、time-to-target censored、best-of-K、Jaccard、transfer freeze、graph generator、perturbation、split isolation、compositional additivity、job key/resume。
-- 整合測試：至少用小圖跑 E1–E11（不含 E12）與 E13 各一個 smoke case，對應指定方法可使用 mock solver 僅驗證 runner，但須再以實際可用模型完成至少一個端到端 smoke；清楚分列 mock vs real。E7 若 target adapter 尚未存在，補上可行的最小 adapter 或註明 blocker，不產生假結果。
+- 單元測試：metric 公式、最優/參考值區分、負 gap、0 分母、feasibility、time-to-target censored、best-of-K、Jaccard、transfer freeze、graph generator、perturbation、split isolation、job key/resume。
+- 整合測試：至少用小圖跑 E1–E11（不含 E12）各一個 smoke case，對應指定方法可使用 mock solver 僅驗證 runner，但須再以實際可用模型完成至少一個端到端 smoke；清楚分列 mock vs real。E7 若 target adapter 尚未存在，補上可行的最小 adapter 或註明 blocker，不產生假結果。
 - M0 regression：原有 train/eval CLI 及 checkpoint 能運作；新 benchmark 不能改預設行為。
 - 結果完整性：每個 job 有真實 status；summarize 能處理部分失敗；未執行不標 passed；不可把 smoke 結果當作模型效能證據。
 - README：所有 benchmark ID、控制變數、可執行命令、配置範例、資料準備、如何 resume、結果位置及指標解釋。

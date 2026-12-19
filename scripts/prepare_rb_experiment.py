@@ -44,7 +44,8 @@ def selected_edge_rows(path, rows):
             position = row + 1
 
 
-def import_selected(graph_path, label_path, counts, seed):
+def import_selected(graph_path, label_path, counts, seed, *, family='rb', nodes_limit=None,
+                    reference_solver=None, reference_cache=None, timeout=30.):
     with np.load(graph_path, allow_pickle=False) as source:
         sizes = source['num_nodes']
         ids = source['ids'] if 'ids' in source.files else np.arange(len(sizes))
@@ -75,11 +76,19 @@ def import_selected(graph_path, label_path, counts, seed):
         adjacency = np.zeros((n, n), dtype=bool)
         adjacency[edges[:, 0], edges[:, 1]] = True
         adjacency |= adjacency.T.copy()
+        params=dict(import_graph_file_hash=graph_hash, import_label_file_hash=label_hash,
+                    original_id=identity, original_row=row)
+        if nodes_limit is not None and nodes_limit < n:
+            from benchmarks.common import stream_seed
+            nodes=np.sort(np.random.default_rng(stream_seed(seed,'induced_nodes',row)).choice(n,nodes_limit,replace=False))
+            adjacency=adjacency[np.ix_(nodes,nodes)]
+            params.update(original_N=n,induced_node_ids=nodes.tolist(),source_protocol='official_ER_induced_subgraph')
+            reference=None  # Re-solve the actual induced graph; do not truncate original labels.
+            print(f"Solving {family} induced source {len(records)+1}/{total}: N={nodes_limit}",flush=True)
         records.append(make_record(
-            adjacency, assignments[row], 'rb', seed,
-            dict(import_graph_file_hash=graph_hash, import_label_file_hash=label_hash,
-                 original_id=identity, original_row=row), reference=reference,
-            proven_optimal=False, reference_provenance='Official MaskCO supplied labels; optimality unverified'))
+            adjacency, assignments[row], family, seed, params, reference=reference,
+            proven_optimal=False, reference_provenance='Official MaskCO supplied labels; optimality unverified' if reference is not None else None,
+            reference_solver=reference_solver,reference_cache=reference_cache,timeout=timeout))
         if len(records) % 100 == 0:
             print(f'{graph_path.name}: prepared {len(records)}/{total}', flush=True)
     return records
@@ -119,6 +128,8 @@ def main():
         model=dict(num_layers=[2, 2], embed_dim=64, num_heads=4, dtype='float32'),
         inference_policy='python_maskco', checkpoint_retention='latest', checkpoint_selection='last',
         checkpoint_every_epochs=.1, nfe_budgets=[2, 4, 8], test_sizes=[n, 400],
+        reference_solver=dict(backend='scipy_highs', require_optimal=False), reference_timeout=30.,
+        reference_cache=str(Path('datasets/reference-cache').resolve()),
         transfer_steps=100, target_validation_every=20, output='results/rb-all')
     write_json(args.config_output, config.to_dict())
     print(f'Manifest: {args.output}\nConfig: {args.config_output}', flush=True)

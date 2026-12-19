@@ -20,7 +20,7 @@
   `python_maskco` adapter；它重用現有模型，並非假模型，也不宣稱與 native 多步求解
   bit-identical。`original_native` 缺依賴或不支援的模式明確回報 unsupported。
 
-## 12 項狀態
+## 11 項狀態
 
 | 實驗 | Framework / 真實 CPU smoke | 限制 |
 |---|---|---|
@@ -30,12 +30,11 @@
 | E4 Data Efficiency | 完成：nested stratified subsets、固定 updates/epochs、100% 重用 | 固定 wall-time 訓練為後續選項 |
 | E5 Scale Generalization | 完成：固定 degree／固定 p、零樣本、同 checkpoint | 正式各 scale 需獨立可靠 reference；matched-scale scratch 上限另規畫 |
 | E6 Distribution Generalization | 完成：ER/BA/WS/regular/SBM、degree tolerance、圖統計 | Regular 用 degree-preserving edge swaps，非宣稱均勻分布抽樣 |
-| E7 Transfer Learning | 完成 MVC/MaxClique scratch/frozen/fine-tune、native labels、validation curves、直接 reduction baseline | MaxCut 無 adapter，明確 unsupported；E7 job 因此 partial |
+| E7 Transfer Learning | 完成 MVC/MaxClique/MaxCut scratch/frozen/fine-tune、native labels、validation curves | MVC/Clique 為 reduction baseline；MaxCut 另列 direct projection baseline |
 | E8 Inference Efficiency | 完成：NFE/time/candidate budgets、cold/warm JIT、trace、mask ablation | 無 feature-cache sharing；native 只支援 cold original 單步/cycle |
 | E9 Solution Refinement | 完成：共同初解、best incumbent、gain/gap closure/Jaccard | 傳統基準依實際 greedy-pass/local-search-round budget 分列 |
-| E10 Robustness | 完成：reference tier cohorts、context retention/alternative、conditional reference | 大圖無 conditional exact reference 時保留 NA，不亂歸因 |
+| E10 Robustness | 完成：reference tier cohorts、context retention/alternative、HiGHS conditional reference | 逾時可行解標為 reference gap；只有已證明最優才報 optimality gap |
 | E11 Solution Diversity | 完成：重複/失敗計數、best-of-B、quality gate、Jaccard/Hamming | 未枚舉所有最優解，不聲稱 optimal coverage |
-| E13 Compositional Generalization | 完成 phase-1：motifs、patterns、exact additivity、whole/component solver | 非 composition-trained source 僅稱 structural OOD；phase-2 密度匹配確認需另外建立控制資料 |
 
 E12 的 feasibility checker 已作為所有 instance 的共同驗證；沒有另開 E12 job。
 以上「完成」代表框架路徑及 smoke 可執行，並非完成正式研究矩陣或證明改善。
@@ -81,7 +80,7 @@ CLI 產物的實際狀態：
 
 | 輸出 | 結果 |
 |---|---|
-| `.artifacts/benchmark-suite-release` | 12 個 E jobs：11 completed、E7 partial（僅 MaxCut 未支援）；114 instance rows |
+| `.artifacts/benchmark-suite-release` | 歷史批次：11 completed、E7 partial（僅 MaxCut 未支援）；114 instance rows |
 | Source 重用 | 3 個實際 source training cohorts（clean、50% subset、remove-20 tier），各兩次更新；其他 E 重用 |
 | Target training | MVC/MaxClique × scratch/frozen/fine-tune，共 6 個 target checkpoints，各一次更新及 validation |
 | `.artifacts/benchmark-methods-final` | 19 個 source cohorts；19 個 E1＋19 個 E2 jobs 全部 completed |
@@ -159,9 +158,9 @@ docs/benchmark_implementation_report.md
 `configs/benchmarks/full_plan.json` 是研究計畫模板，不是已驗證最佳參數：
 
 - 19 方法 × 3 seeds = **57 個 source cohorts**。
-- 12 項 × 57 = **684 個主要 evaluation jobs**，不是 684 次 source 重訓。
+- 11 項 × 57 = **627 個主要 evaluation jobs**，不是 627 次 source 重訓。
 - E4 額外 subset cohorts 上界 228；E10 額外 reference-tier cohorts 上界 228。
-- E7 target runs 上界 2565，包含尚未支援 MaxCut 與會重用的 scratch，故是保守上界。
+- E7 target runs 上界 2565，包含會重用的 scratch，故是保守上界。
 - 本模板 source 192000 updates、target 1000 updates；全部條件直接展開的 update 上界
   101061000。分階段執行及 target scratch 共用會減少實際數量。
 - Phase 1 僅 source 的更新數是 10944000。其後應先 screening 選 validation 候選，
@@ -170,8 +169,17 @@ docs/benchmark_implementation_report.md
 
 ## 明確限制與未執行項目
 
+2026-12-19 新增全套 Server 資料準備與 MaxCut adapter：完整回歸 **213 passed、1 skipped**，
+最後 MVC trace/bound 修正後另有 **2 passed** 的真實模型／專項覆核。
+小圖真實模型 E1–E11 均 completed，與官方全資料或 server GPU 研究結果分開。
+新流程見 [Server 全套操作說明](server_all_benchmarks.md)。
+
+先前求解器整合完整回歸為 **201 passed、1 skipped**；包含 N=28 真實小模型的 E3/E10，
+兩項均 completed。SciPy/HiGHS、持久快取與 conditional reference 的設定及執行方式見
+[參考解操作說明](reference_solver.md)。以下歷史測試數字保留為先前驗證紀錄。
+
 1. 沒有 full training、正式 ER/RB 資料研究結果、GPU 測試或 native solver 效能結論。
-2. MaxCut、node add/remove、E3B adaptation 排程、E13 phase-2 嚴格控制組等項目如上表；
+2. node add/remove、E3B adaptation 排程等項目如上表；
    不以 placeholder 數值宣稱完成研究。
 3. Python inference 是公開的可攜 adapter。正式論文主表若要求原生推論，必須先編譯原
    extension 並固定 native policy；未支援 warm/context/stochastic 模式需明確另列 adapter。
@@ -181,7 +189,6 @@ docs/benchmark_implementation_report.md
    Source 與 frozen-encoder target 中斷後恢復已核對 params/optimizer 與連續訓練一致。
    多 device/GPU 框架路徑未在本機正式驗證。
 5. Peak memory 目前在無可攜 counter 的環境明確是 null 並附 reason；未填假 0。
-6. Large references 需既有 validated manifest 或明確設定本機 external solver；不自動下載。
+6. Large references 需既有 validated manifest 或明確啟用 SciPy/HiGHS backend／本機 external solver；不自動下載。
    Solver proof/provenance 必須真實；無可靠 reference 的 cell 保留 missing_reference。
-7. E13 須核對 source motif exposure 與同密度控制後，才能形成正式 compositional claim；
-   source 為 ER 時僅 structural OOD exploratory。初步 CI 也不等於多 seed 的品質證據。
+   初步 CI 也不等於多 seed 的品質證據。

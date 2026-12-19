@@ -1,4 +1,4 @@
-"""Minimal native-label MVC/Clique adapters, plus separately named reductions.
+"""Native-label MVC/Clique/MaxCut adapters, plus explicitly named baselines.
 
 Reuse the MISModel encoder and binary decoder architecture. Target labels,
 constraint projection and task names are explicit; no MIS-only M12 on MVC.
@@ -8,7 +8,7 @@ import time
 import numpy as np
 from .common import digest, Unsupported, append_jsonl, stream_seed
 from .datasets import adjacency, generate_graph, make_record, nested_subsets,graph_stats,validate_manifest
-from .metrics import feasible, gap
+from .metrics import feasible, gap, objective
 from common.progress import load_progress, save_progress, epoch_checkpoint_due, sync_file, restore_metrics, prune_checkpoints, previous_path
 
 
@@ -52,26 +52,62 @@ def target_record(record, task):
              reference_value=int(x.sum()), graph_id=digest([record['graph_id'],task]),
              parent_id=record['graph_id'], group_id=record['group_id'])
     r['content_hash']=digest(dict(n=len(a),edges=edges_of(a)))
+    if task=='mvc' and 'reference_solver_info' in r:
+        original=r.pop('reference_solver_info')
+        r['source_mis_reference_solver_info']=original
+        r['reference_bounds']=dict(upper_bound=int(x.sum()),
+            lower_bound=len(a)-original['upper_bound'] if original.get('upper_bound') is not None else None)
     r.update(graph_stats(a))
     return r
 
 
-def target_data(config, task, source_records):
-    if task not in ('mis','mvc','maxclique'):
+def cover_from_mis_result(result, n):
+    """Transform both the solution and the complete anytime trace into cover semantics."""
+    result=dict(result)
+    result['solution']=(1-np.asarray(result['solution'],int)).tolist()
+    result['objective']=sum(result['solution'])
+    trace=[]
+    for event in result.get('trace',[]):
+        event=dict(event)
+        if event.get('objective') is not None:
+            event['objective']=n-event['objective']
+        for name in ('current','candidate','best'):
+            if name in event:
+                event[name]=(1-np.asarray(event[name],int)).tolist()
+        trace.append(event)
+    result['trace']=trace
+    return result
+
+
+def target_data(config, task, source_records, *, progress=False):
+    if task not in ('mis','mvc','maxclique','maxcut'):
         raise Unsupported(f'No {task} model/label/constraint adapter')
     source_contents = {r['content_hash'] for r in source_records}
+    if config.transfer_manifest:
+        from .common import read_json
+        data=[r for r in read_json(config.transfer_manifest)['graphs'] if r['task']==task]
+        validate_manifest(data)
+        for split in ('train','validation',config.evaluation_split):
+            if not any(r['split']==split for r in data):
+                raise ValueError(f'Target manifest missing {task}/{split}')
+        if any(r['content_hash'] in source_contents for r in data):
+            raise ValueError('Target manifest overlaps source data')
+        return data
     data = []
     for split,count in [('train',config.train_graphs),('validation',config.validation_graphs),
                         (config.evaluation_split,config.test_graphs)]:
         for i in range(count):
+            if progress:
+                print(f'Preparing target {task}: {split} {i+1}/{count}',flush=True)
             for attempt in range(100):
                 seed = stream_seed(config.data_seed,'transfer', [task,split,i,attempt])
                 family = 'ba' if task == 'mis' else 'er'
                 a, params = generate_graph(config.source_size,family,seed,config.expected_degree)
                 r = make_record(a,split,family,seed,params,config.exact_limit,config.reference_timeout,
-                                reference_solver=config.reference_solver,reference_cache=Path(config.output)/'references')
+                                task='maxcut' if task=='maxcut' else 'mis',
+                                reference_solver=config.reference_solver,reference_cache=config.reference_cache or Path(config.output)/'references')
                 if r['content_hash'] not in source_contents:
-                    transformed=target_record(r,task)
+                    transformed=r if task=='maxcut' else target_record(r,task)
                     if transformed['content_hash'] in source_contents:
                         continue
                     source_contents.add(r['content_hash'])
@@ -86,6 +122,11 @@ def target_data(config, task, source_records):
 
 def project(a, scores, task):
     order = np.argsort(-np.asarray(scores), kind='stable')
+    if task == 'maxcut':
+        from .reference_solver import improve_cut
+        initial=np.zeros(len(a),bool)
+        initial[order[:len(a)//2]]=True
+        return improve_cut(a,initial)
     if task == 'mvc':
         # Prefer to exclude low-cover-probability nodes while retaining every edge.
         x = np.ones(len(a),bool)
@@ -122,10 +163,11 @@ def solve_target(model, record, seed):
     sig, _ = _decode(graphdef,params,features,jnp.zeros((1,len(a))),jnp.array([0.]),device_a,jnp.array([len(a)]))
     jax.block_until_ready(sig)
     x = project(a,np.asarray(sig)[0],record['task'])
-    return dict(solution=x.astype(int).tolist(),objective=int(x.sum()),feasible=True,
+    value=objective(a,x,record['task'])
+    return dict(solution=x.astype(int).tolist(),objective=value,feasible=True,
                 nfe=2,encoder_nfe=1,decoder_nfe=1,probe_nfe=0,runtime_seconds=time.perf_counter()-start,
                 status='completed',termination='target_projection',
-                trace=[dict(seconds=time.perf_counter()-start,nfe=2,objective=int(x.sum()),feasible=True)])
+                trace=[dict(seconds=time.perf_counter()-start,nfe=2,objective=value,feasible=True)])
 
 
 def finetune(config, source_params, data, policy, seed, output, validation=None):
