@@ -1,5 +1,5 @@
 """Durable graph jobs, bounded spawn workers and restartable selected-row staging."""
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, TimeoutError as FutureTimeout
 from collections import deque
 from pathlib import Path
 import multiprocessing as mp
@@ -9,6 +9,7 @@ import numpy as np
 import scipy
 from .common import digest,read_json,write_json,file_hash,stream_seed
 from common.file_lock import file_lock
+from .preparation_progress import PreparationProgress, write_display_progress
 
 
 def initialize_worker(threads):
@@ -112,11 +113,15 @@ class PreparationEngine:
         try:
             path=self.root/'identity.json'
             if path.exists():
-                if read_json(path)!=self.identity:
+                from .preparation_compat import compatible_identity
+                previous=read_json(path)
+                if not compatible_identity(previous,self.identity):
                     raise ValueError('Preparation configuration/input/code changed; use a NEW output directory')
+                if previous!=self.identity:
+                    write_json(path,self.identity)
             else:
                 write_json(path,self.identity)
-            write_json(self.root/'progress.json',dict(stage='starting',completed_this_run=0,reused_this_run=0))
+            write_display_progress(self.root/'progress.json',dict(stage='starting',completed_this_run=0,reused_this_run=0))
             names=('OMP_NUM_THREADS','OPENBLAS_NUM_THREADS','MKL_NUM_THREADS','NUMEXPR_NUM_THREADS')
             self._env={name:os.environ.get(name) for name in names}
             for name in names:
@@ -144,42 +149,63 @@ class PreparationEngine:
             else:
                 os.environ[name]=value
 
-    def map(self,stage,payloads):
+    def map(self,stage,payloads,show_progress=True):
         """Bounded queue, deterministic result order, worker-owned atomic commits."""
+        payloads=list(payloads)
+        label=stage+(f' seed={payloads[0]["seed"]}' if payloads and 'seed' in payloads[0] else '')
+        bar=PreparationProgress(label,len(payloads),enabled=show_progress)
+        collected=stage_reused=0
         queue=deque()
         def collect():
+            nonlocal collected,stage_reused
             payload,future,cached=queue.popleft()
             if cached is not None:
                 result=cached; self.reused+=1
+                stage_reused+=1
             else:
-                result=future.result() if self.pool else execute_job(self.root,stage,payload)
+                if self.pool:
+                    while True:
+                        try:
+                            result=future.result(timeout=.25)
+                            break
+                        except FutureTimeout:
+                            if future.done():
+                                result=future.result()
+                                break
+                            bar.update(collected,reused=stage_reused)
+                else:
+                    result=execute_job(self.root,stage,payload)
                 self.completed+=1
-            write_json(self.root/'progress.json',dict(stage=stage,completed_this_run=self.completed,
-                       reused_this_run=self.reused,workers=self.workers,solver_threads=self.solver_threads))
-            print(f'[{stage}] completed={self.completed} reused={self.reused}',flush=True)
+            collected+=1
+            bar.update(collected,reused=stage_reused)
+            write_display_progress(self.root/'progress.json',dict(stage=stage,completed_this_run=self.completed,
+                       reused_this_run=self.reused,workers=self.workers,solver_threads=self.solver_threads,**bar.snapshot()))
             return result
-        for payload in payloads:
-            identity=digest(payload)
-            path=self.root/'tasks'/stage/f'{identity}.json'
-            if path.exists():
-                queue.append((payload,None,load_result(path,identity)))
-            elif self.pool:
-                queue.append((payload,self.pool.submit(execute_job,self.root,stage,payload),None))
-            else:
-                queue.append((payload,None,None))
-            if len(queue)>=2*self.workers:
+        try:
+            for payload in payloads:
+                identity=digest(payload)
+                path=self.root/'tasks'/stage/f'{identity}.json'
+                if path.exists():
+                    queue.append((payload,None,load_result(path,identity)))
+                elif self.pool:
+                    queue.append((payload,self.pool.submit(execute_job,self.root,stage,payload),None))
+                else:
+                    queue.append((payload,None,None))
+                if len(queue)>=2*self.workers:
+                    yield collect()
+            while queue:
                 yield collect()
-        while queue:
-            yield collect()
+        finally:
+            bar.close()
 
     def one(self,stage,payload):
-        return next(self.map(stage,[payload]))
+        return next(self.map(stage,[payload],show_progress=False))
 
     def finish(self):
         names=('source_and_ood_manifest.json','target_manifest.json','all_benchmarks.json','preparation_report.json')
         hashes={name:file_hash(self.root.parent/name) for name in names}
         write_json(self.root/'complete.json',dict(identity=digest(self.identity),files=hashes))
-        write_json(self.root/'progress.json',dict(stage='complete',completed_this_run=self.completed,
+        write_display_progress(self.root/'progress.json',dict(stage='complete',completed_this_run=self.completed,
                    reused_this_run=self.reused,workers=self.workers,solver_threads=self.solver_threads))
 
 
@@ -248,43 +274,48 @@ def stage_source(args,engine,graph_path,label_path,config,counts):
         write_json(index_path,dict(rows=index,checksum=digest(index)))
     paths={r['row']:engine.root/'inputs'/f'{r["row"]}.json' for r in index}
     missing={r['row']:r for r in index if not paths[r['row']].exists()}
-    write_json(engine.root/'progress.json',dict(stage='source_staging',total_inputs=len(index),
-                                               staged_inputs=len(index)-len(missing)))
-    inputs=engine.identity['inputs']
     if missing:
         print(f'Staging {len(missing)} missing NPZ rows; existing staged graphs are preserved.',flush=True)
-        staged_count=len(index)-len(missing)
-        with np.load(label_path,allow_pickle=False) as f:
-            labels=f['labels']
-        for row,edges in selected_edge_rows(graph_path,missing):
-            spec=missing[row]; n=spec['N']; original=spec['original_id']
-            if labels.ndim!=2 or not 0<=original<len(labels) or labels.shape[1]<n:
-                raise ValueError('Invalid original label ID/width')
-            reference=labels[original,:n]
-            if not np.isin(reference,[0,1]).all():
-                raise ValueError('Nonbinary source labels')
-            edges=edges[edges[:,0]!=edges[:,1]]
-            if np.any(edges<0) or np.any(edges>=n):
-                raise ValueError('Invalid source edge')
-            a=np.zeros((n,n),bool)
-            a[edges[:,0],edges[:,1]]=True; a|=a.T.copy()
-            params=dict(import_graph_file_hash=inputs[str(Path(graph_path).resolve())]['sha256'],
-                        import_label_file_hash=inputs[str(Path(label_path).resolve())]['sha256'],
-                        original_id=original,original_row=row)
-            if args.source_nodes and args.source_nodes<n:
-                nodes=np.sort(np.random.default_rng(stream_seed(args.seed,'induced_nodes',row)).choice(n,args.source_nodes,replace=False))
-                a=a[np.ix_(nodes,nodes)]
-                params.update(original_N=n,induced_node_ids=nodes.tolist(),source_protocol='official_ER_induced_subgraph')
-                reference=None
-            item=dict(N=len(a),edges=edges_of(a),reference=reference.tolist() if reference is not None else None,
-                      params=params,seed=args.seed,split=spec['split'])
-            write_json(paths[row],dict(item=item,checksum=digest(item)))
-            staged_count+=1
-            write_json(engine.root/'progress.json',dict(stage='source_staging',total_inputs=len(index),
-                                                       staged_inputs=staged_count))
-            print(f'Staged source row {row}',flush=True)
-    else:
-        print('All source inputs already staged; compressed edges are not reopened.',flush=True)
+    bar=PreparationProgress('source staging',len(index),initial=len(index)-len(missing),reused=len(index)-len(missing))
+    write_display_progress(engine.root/'progress.json',dict(stage='source_staging',total_inputs=len(index),
+                                               staged_inputs=len(index)-len(missing)))
+    inputs=engine.identity['inputs']
+    try:
+        if missing:
+            staged_count=len(index)-len(missing)
+            with np.load(label_path,allow_pickle=False) as f:
+                labels=f['labels']
+            for row,edges in selected_edge_rows(graph_path,missing):
+                spec=missing[row]; n=spec['N']; original=spec['original_id']
+                if labels.ndim!=2 or not 0<=original<len(labels) or labels.shape[1]<n:
+                    raise ValueError('Invalid original label ID/width')
+                reference=labels[original,:n]
+                if not np.isin(reference,[0,1]).all():
+                    raise ValueError('Nonbinary source labels')
+                edges=edges[edges[:,0]!=edges[:,1]]
+                if np.any(edges<0) or np.any(edges>=n):
+                    raise ValueError('Invalid source edge')
+                a=np.zeros((n,n),bool)
+                a[edges[:,0],edges[:,1]]=True; a|=a.T.copy()
+                params=dict(import_graph_file_hash=inputs[str(Path(graph_path).resolve())]['sha256'],
+                            import_label_file_hash=inputs[str(Path(label_path).resolve())]['sha256'],
+                            original_id=original,original_row=row)
+                if args.source_nodes and args.source_nodes<n:
+                    nodes=np.sort(np.random.default_rng(stream_seed(args.seed,'induced_nodes',row)).choice(n,args.source_nodes,replace=False))
+                    a=a[np.ix_(nodes,nodes)]
+                    params.update(original_N=n,induced_node_ids=nodes.tolist(),source_protocol='official_ER_induced_subgraph')
+                    reference=None
+                item=dict(N=len(a),edges=edges_of(a),reference=reference.tolist() if reference is not None else None,
+                          params=params,seed=args.seed,split=spec['split'])
+                write_json(paths[row],dict(item=item,checksum=digest(item)))
+                staged_count+=1
+                write_display_progress(engine.root/'progress.json',dict(stage='source_staging',total_inputs=len(index),
+                                                           staged_inputs=staged_count))
+                bar.update(staged_count)
+        else:
+            print('All source inputs already staged; compressed edges are not reopened.',flush=True)
+    finally:
+        bar.close()
     def jobs():
         for spec in index:
             path=paths[spec['row']]

@@ -103,6 +103,23 @@ staging完成後，重啟不再打開edges陣列，也不需重新解壓12GB原�
 
 ## 觀察進度
 
+目前各階段以進度條輸出，例如：
+
+```text
+source staging [##########----------] 5192/10384  50.00% elapsed 00:01:20 ETA 00:01:20 reused=0
+source [####----------------] 2077/10384  20.00% elapsed 00:12:00 ETA 00:48:00 reused=0
+```
+
+終端機每約0.5秒更新同一行，不再逐張印 `Staged source row ...`。
+重導至檔案（含nohup）時，僅開始、每約30秒與結束輸出摘要，不寫入大量回車控制字元。
+百分比與ETA是**目前階段**，不同階段會重新計數。E3/E10以base圖工作為單位，內含多個條件。
+ETA按本次新工作耗時估算，不用快速讀快取的速度推估尚未求解的圖；樣本不足顯示 `--:--:--`。
+工作難度不同時ETA會變動，不能當作保證完成時間。
+
+本次顯示更新附上精確source SHA256相容遷移（涵蓋Git的LF/CRLF差異）。
+先停止舊程序，再本地commit/push、server pull，使用原指令與原output即可恢復既有逐圖產物。
+僅允許已核對的純顯示版本轉換；資料、參數、求解程式改動仍會拒絕混用。
+
 ```bash
 watch -n 2 'cat datasets/all-benchmarks-long/preparation-state/progress.json'
 ```
@@ -117,6 +134,10 @@ watch -n 2 'cat datasets/all-benchmarks-long/preparation-state/progress.json'
 新增4項測試通過：單／多worker一致性、完整CLI恢復且不重開NPZ或重送已完成工作、
 實際強制終止子程序後恢復、checksum／設定變更／排他鎖拒絕。
 完整回歸 **223 passed、1 skipped**（228.25秒）。未啟動完整資料準備或長訓練。
+
+進度條更新：相關14項測試通過，最後顯示順序／LF與CRLF遷移校驗後再覆核9項通過。
+包含終端機單行更新、非TTY日誌限流、快取不誤導ETA、中斷不顯示假100%、
+精確版本遷移及既有逐圖續跑測試。上述223項為先前平行準備版完整回歸紀錄。
 
 主要程式：`benchmarks/parallel_preparation.py`、`common/file_lock.py`；
 整合入口：`scripts/prepare_all_benchmarks.py`、`benchmarks/preparation.py`；
