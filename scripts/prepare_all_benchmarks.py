@@ -27,7 +27,12 @@ def main(argv=None):
     p.add_argument('--transfer-steps',type=int,default=100)
     p.add_argument('--seed',type=int,default=1234)
     p.add_argument('--training-seeds',type=int,nargs='+',default=[42],help='Seeds whose E3/E10 reference cells are prepared')
+    p.add_argument('--workers',type=int,default=4,help='Spawn processes for independent graph jobs; may change on resume')
+    p.add_argument('--solver-threads',type=int,default=1,help='CPU threads per worker; workers x threads should fit CPU cores')
+    p.add_argument('--verify-inputs',action='store_true',help='Rehash original NPZs on resume instead of fast size/mtime checks')
     args=p.parse_args(argv)
+    if args.workers<1 or args.solver_threads<1:
+        p.error('workers and solver-threads must be positive')
     if (args.source_nodes<0 or 0<args.source_nodes<8 or any(v<1 for v in [args.train_graphs,args.validation_graphs,args.test_graphs,
                 args.confirmation_graphs,args.ood_graphs,args.target_train_graphs,args.target_validation_graphs,args.target_test_graphs])):
         p.error('Source nodes must be 0 or >=8; all preparation counts must be positive')
@@ -48,16 +53,22 @@ def main(argv=None):
         output='results/all-benchmarks')
     counts=dict(train=args.train_graphs,validation=args.validation_graphs,
                 test=args.test_graphs,confirmation=args.confirmation_graphs)
-    print('Reading official ER source. Compressed edges are streamed; preparation may take time.',flush=True)
-    records=import_selected(root/'er_700_800_train_repaired.npz',
-        root/'er_700_800_train_repaired_labels.npz',counts,args.seed,family='er',
-        nodes_limit=args.source_nodes or None,reference_solver=solver,reference_cache=cache,timeout=args.reference_timeout)
-    import numpy as np
-    from dataclasses import replace
-    n=int(np.median([r['N'] for r in records if r['split']=='train']))
-    cfg=replace(cfg,test_sizes=args.test_sizes or [n,2*n])
-    _,report=prepare_suite(cfg,records,output,ood_graphs=args.ood_graphs,
-        target_train=args.target_train_graphs,target_validation=args.target_validation_graphs,target_test=args.target_test_graphs)
+    from benchmarks.parallel_preparation import PreparationEngine,preparation_identity,stage_source
+    from common.file_lock import file_lock
+    graph_path=root/'er_700_800_train_repaired.npz'
+    label_path=root/'er_700_800_train_repaired_labels.npz'
+    # Includes fingerprint creation: two CLI instances cannot race during bootstrap.
+    with file_lock(output/'preparation-state'/'bootstrap.lock',blocking=False):
+        identity=preparation_identity(args,graph_path,label_path)
+        with PreparationEngine(output,identity,args.workers,args.solver_threads) as engine:
+            records=stage_source(args,engine,graph_path,label_path,cfg,counts)
+            import numpy as np
+            from dataclasses import replace
+            n=int(np.median([r['N'] for r in records if r['split']=='train']))
+            cfg=replace(cfg,test_sizes=args.test_sizes or [n,2*n])
+            _,report=prepare_suite(cfg,records,output,ood_graphs=args.ood_graphs,
+                target_train=args.target_train_graphs,target_validation=args.target_validation_graphs,target_test=args.target_test_graphs,engine=engine)
+            engine.finish()
     print(f"Ready: {output/'all_benchmarks.json'}\nCoverage: {report['evaluation_instances']}",flush=True)
     print('No model training was started. Keep this directory for references, manifests, and resume.',flush=True)
 

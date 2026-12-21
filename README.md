@@ -2,6 +2,9 @@
 
 ## Benchmark framework
 
+資料準備支援 `--workers 4 --solver-threads 1` 與自動逐圖斷點恢復；
+[Git同步、完整指令與中斷恢復說明](docs/parallel_preparation.md)。
+
 完整多seed長訓練（192k source / 10k target，含matched baseline與E1–E11）：
 [長訓練設定與完整執行指令](docs/long_training.md)。
 

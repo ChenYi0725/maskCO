@@ -29,9 +29,8 @@
 
 ## 1. 同步新程式
 
-本地執行 `python -m scripts.export_server_bundle --output .artifacts/benchmark-server-long-training.zip`
-可打包含新檔的更新；傳到 server 後解壓至專案根目錄。
-也可自行提交／推送完整修改再更新 server；單獨 git pull 不會取得尚未提交的新檔。
+使用Git：本地新增檔案須 `git add`、commit並push，server執行 `git pull --ff-only origin main`。
+資料準備現已支援多核心與逐圖恢復，操作與限制見 [平行準備說明](parallel_preparation.md)。
 
 ## 2. 建議擴充獨立資料量
 
@@ -57,7 +56,8 @@ python -u -m scripts.prepare_all_benchmarks \
   --target-test-graphs 64 \
   --training-seeds 42 43 44 \
   --reference-cache datasets/all-benchmarks/reference-cache \
-  --reference-timeout 30
+  --reference-timeout 30 \
+  --workers 4 --solver-threads 1
 ```
 
 會復用相容的既有 reference cache。增加圖數需新的求解與串流讀取，不能跳過這項 CPU 成本。

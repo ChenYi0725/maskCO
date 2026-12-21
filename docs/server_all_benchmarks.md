@@ -19,10 +19,9 @@ M0_matched 是可另行加入的額外對照組。此範圍不含 TSP/CVRP/TSPTW
 本地修改不會自動部署到 server。若 server 出現 `No module named scripts.check_benchmark_environment`，
 先確認位於專案根目錄，且新增的 scripts/benchmarks 檔案已同步。
 Git pull 只能取得已提交並推送的檔案；未追蹤檔案不會傳到 server。
-可在本地專案執行 `python -m scripts.export_server_bundle` 建立 `.artifacts/benchmark-server-update.zip`，
-其包含目前追蹤與新增的原始碼，但不包含資料集、結果、Checkpoint、環境與 Git metadata。
-將更新包傳至 server 後以 `unzip -o 更新包.zip -d ~/work_space/MaskCO` 同步，保留既有實驗資料。
-若 server 有另外修改程式，先備份這些修改再覆蓋。
+本地以 `git add -A`、commit、push提交完整變更，server執行 `git pull --ff-only origin main`。
+資料與結果仍在server手動管理。資料準備可加 `--workers 4 --solver-threads 1`，並自動逐圖恢復；
+詳見 [平行資料準備與Git操作](parallel_preparation.md)。
 
 先將本次程式同步到 server，使用原本已可執行 JAX CUDA 的 Conda 環境：
 

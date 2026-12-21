@@ -8,6 +8,18 @@ from scipy.sparse import coo_matrix
 from .common import digest, read_json, write_json, MissingReference
 from .metrics import feasible, objective
 
+PREPARATION_THREADS = None
+
+
+def run_milp(*args, **kwargs):
+    """Limit HiGHS threads inside preparation workers, avoiding oversubscription."""
+    import warnings
+    if PREPARATION_THREADS is not None:
+        kwargs['options']={**kwargs.get('options',{}),'threads':PREPARATION_THREADS}
+    with warnings.catch_warnings():
+        warnings.filterwarnings('ignore',message='Unrecognized options detected:.*threads',category=RuntimeWarning)
+        return milp(*args,**kwargs)
+
 
 def improve_cut(a, initial=None):
     """Deterministic strict-gain local search; always returns a valid partition."""
@@ -47,7 +59,7 @@ def solve_maxcut(a, timeout, *, require_optimal=False):
     values=np.tile([-1.,-1.,1.],(2*m,1)); values[m:,:2]=1.
     matrix=coo_matrix((values.ravel(),(rows,cols.ravel())),shape=(2*m,n+m)).tocsc()
     upper=np.ones(n+m); upper[0]=0
-    result=milp(np.r_[np.zeros(n),-np.ones(m)], integrality=np.r_[np.ones(n),np.zeros(m)],
+    result=run_milp(np.r_[np.zeros(n),-np.ones(m)], integrality=np.r_[np.ones(n),np.zeros(m)],
                 bounds=Bounds(0,upper), constraints=LinearConstraint(matrix,-np.inf,np.r_[np.zeros(m),np.full(m,2.)]),
                 options=dict(time_limit=float(timeout),mip_rel_gap=0.,presolve=True))
     if result.status not in (0,1):
@@ -86,7 +98,7 @@ def solve_highs(a, timeout, *, require_optimal=False):
     matrix = coo_matrix((np.ones(2*len(edges)),
                          (np.repeat(np.arange(len(edges)), 2), edges.ravel())),
                         shape=(len(edges), n)).tocsc()
-    result = milp(-np.ones(n), integrality=np.ones(n), bounds=Bounds(0, 1),
+    result = run_milp(-np.ones(n), integrality=np.ones(n), bounds=Bounds(0, 1),
                   constraints=LinearConstraint(matrix, -np.inf, 1),
                   options=dict(time_limit=float(timeout), mip_rel_gap=0., presolve=True))
     if result.status not in (0, 1):
@@ -117,17 +129,19 @@ def cached_highs(a, solver, timeout, cache_dir=None, task='mis'):
     key = digest(dict(n=len(a), edges=edges_of(a), solver=solver, scipy=scipy.__version__,
                       timeout=timeout, task=task, implementation='highs-vertex-cut-v2'))
     path = Path(cache_dir or '.artifacts/reference-cache') / f'{key}.json'
-    if path.exists():
-        result = read_json(path)
-        if result.get('cache_key') != key:
-            raise ValueError('Reference cache identity mismatch')
-    else:
-        solve=solve_highs if task=='mis' else solve_maxcut if task=='maxcut' else None
-        if solve is None:
-            raise ValueError(f'Unsupported reference task: {task}')
-        result = solve(a, timeout, require_optimal=solver.get('require_optimal', False))
-        result['cache_key'] = key
-        write_json(path, result)
+    from common.file_lock import file_lock
+    with file_lock(path.with_suffix('.lock')):
+        if path.exists():
+            result = read_json(path)
+            if result.get('cache_key') != key:
+                raise ValueError('Reference cache identity mismatch')
+        else:
+            solve=solve_highs if task=='mis' else solve_maxcut if task=='maxcut' else None
+            if solve is None:
+                raise ValueError(f'Unsupported reference task: {task}')
+            result = solve(a, timeout, require_optimal=solver.get('require_optimal', False))
+            result['cache_key'] = key
+            write_json(path, result)
     if (not feasible(a, result['solution'],task) or
             result['status'] not in ('optimal', 'timeout_with_incumbent') or
             result['proven_optimal'] != (result['status'] == 'optimal')):

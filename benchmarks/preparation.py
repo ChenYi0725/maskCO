@@ -28,7 +28,7 @@ def matched_graph(n, family, seed, degree, tolerance):
 
 
 def prepare_suite(config, source_records, directory, *, ood_graphs=4,
-                  target_train=32,target_validation=8,target_test=8):
+                  target_train=32,target_validation=8,target_test=8,engine=None):
     """Source ER labels are retained; OOD/target references are generated and audited."""
     from .transfer import target_data
     if min(ood_graphs,target_train,target_validation,target_test)<1:
@@ -51,7 +51,17 @@ def prepare_suite(config, source_records, directory, *, ood_graphs=4,
     config=replace(config,source_size=n,expected_degree=degree,edge_probability=probability)
     if any(size<=degree for size in config.test_sizes):
         raise ValueError('E5 expected-degree controls require all test sizes > source mean degree')
+    if engine:
+        from .parallel_preparation import parallel_ood
+        specs=[]
+        for split in ('test','confirmation'):
+            cells=[('E5',size,'er',regime) for size in config.test_sizes for regime in ('expected_degree','fixed_p')]
+            cells += [('E6',n,family,'matched_degree') for family in config.families]
+            specs.extend((split,e,size,f,regime,i) for e,size,f,regime in cells for i in range(ood_graphs))
+        records.extend(parallel_ood(config,specs,seen,engine))
     for split in ('test','confirmation'):
+        if engine:
+            break
         cells=[('E5',size,'er',regime) for size in config.test_sizes for regime in ('expected_degree','fixed_p')]
         cells += [('E6',n,family,'matched_degree') for family in config.families]
         for experiment,size,family,regime in cells:
@@ -82,7 +92,11 @@ def prepare_suite(config, source_records, directory, *, ood_graphs=4,
                           test_graphs=target_test,transfer_manifest=None)
     targets=[]
     for task in config.transfer_targets:
-        targets.extend(target_data(target_config,task,records+targets,progress=True))
+        if engine:
+            from .parallel_preparation import parallel_targets
+            targets.extend(parallel_targets(target_config,task,records+targets,engine))
+        else:
+            targets.extend(target_data(target_config,task,records+targets,progress=True))
         print(f'Prepared target {task}',flush=True)
     validate_manifest(targets)
     if any(r['content_hash'] in seen for r in targets):
@@ -96,6 +110,13 @@ def prepare_suite(config, source_records, directory, *, ood_graphs=4,
         raise ValueError('Prepared suite has empty mandatory evaluation cells')
     dynamic={}
     for seed in config.seeds:
+        if engine:
+            from .experiments import evaluation_records
+            for stage in ('E3','E10'):
+                payloads=(dict(kind=stage,config=config.to_dict(),record=r,seed=seed)
+                          for r in evaluation_records(config,records,stage))
+                dynamic[f'{stage}/{seed}']=sum(result['count'] for result in engine.map(stage,payloads))
+            continue
         print(f'Checking E3 reference cells for seed {seed}',flush=True)
         count=0
         for case in evaluation_cases('E3',config,records,seed):

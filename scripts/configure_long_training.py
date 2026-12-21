@@ -20,6 +20,9 @@ def configure(base_path, output_path, overrides_path):
         raise ValueError('Long preset must include all primary strategies and E1--E11')
     if not config.manifest or not config.transfer_manifest:
         raise ValueError('Prepare the complete source/OOD/target manifests first')
+    from benchmarks.parallel_preparation import check_prepared_manifest
+    check_prepared_manifest(config.manifest)
+    check_prepared_manifest(config.transfer_manifest)
     records=read_json(config.manifest)['graphs']
     targets=read_json(config.transfer_manifest)['graphs']
     coverage={e:len(list(evaluation_cases(e,config,records,42))) for e in ('E1','E5','E6')}

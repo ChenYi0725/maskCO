@@ -295,6 +295,8 @@ def validate_manifest(records):
 
 def prepare(config, path):
     if config.manifest:
+        from .parallel_preparation import check_prepared_manifest
+        check_prepared_manifest(config.manifest)
         records = read_json(config.manifest)['graphs']
     elif config.dataset_sources:
         records=[]
