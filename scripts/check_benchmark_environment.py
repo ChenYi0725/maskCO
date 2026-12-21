@@ -7,6 +7,7 @@ import importlib.metadata
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--require-gpu',action='store_true')
+    p.add_argument('--config',help='Also check the configured attention head size/dtype/sequence length')
     args=p.parse_args(argv)
     import jax
     import jax.numpy as jnp
@@ -24,8 +25,26 @@ def main(argv=None):
     jax.block_until_ready((loss,grad))
     if not bool(jnp.isfinite(loss)) or not bool(jnp.isfinite(grad).all()):
         raise RuntimeError('Attention produced nonfinite forward/backward values')
+    configured_check=None
+    if args.config:
+        from benchmarks.common import read_json
+        cfg=read_json(args.config)
+        mc=cfg['model']
+        dims=mc.get('embed_dim',128)
+        heads=mc.get('num_heads',4)
+        dims=[dims,dims] if isinstance(dims,int) else dims
+        heads=[heads,heads] if isinstance(heads,int) else heads
+        sequence=cfg['source_size']
+        for dim,head in zip(dims,heads):
+            q=jax.random.normal(jax.random.key(43),(1,sequence,3,head,dim//head),dtype=jnp.dtype(mc.get('dtype','bfloat16')))
+            b=jnp.zeros((1,sequence,sequence),dtype=q.dtype)
+            value,gradient=jax.value_and_grad(lambda x:jnp.square(attention_fn(qkv=x,bias=b,softcap=mc.get('softcap',30.))).astype(jnp.float32).mean())(q)
+            jax.block_until_ready((value,gradient))
+            if not bool(jnp.isfinite(value)) or not bool(jnp.isfinite(gradient).all()):
+                raise RuntimeError('Configured attention forward/backward failed')
+        configured_check=dict(sequence_length=sequence,embed_dim=dims,num_heads=heads,dtype=mc.get('dtype','bfloat16'),status='passed')
     print(json.dumps(dict(packages=packages,devices=[str(d) for d in jax.devices()],
-                          attention_forward_backward='passed'),indent=2))
+                          attention_forward_backward='passed',configured_attention=configured_check),indent=2))
 
 
 if __name__=='__main__':

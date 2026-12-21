@@ -1,7 +1,7 @@
 """Unified lifecycle, shared training cohorts and honest per-job outcomes."""
 from dataclasses import replace
 from pathlib import Path
-from collections import Counter
+from collections import Counter, OrderedDict
 import math
 import time
 import traceback
@@ -62,7 +62,7 @@ class Runner:
         self.config, self.root = config, Path(config.output)
         self.registry = CheckpointRegistry(self.root)
         self.env = environment()
-        self.sources, self.solvers = {}, {}
+        self.sources, self.solvers = {}, OrderedDict()
         self.saved_graphs={}
         self.allow_training=allow_training
 
@@ -150,7 +150,12 @@ class Runner:
         if self.config.backend=='mock':
             return MockSolver()
         key = source['sha256']
+        if key in self.solvers:
+            self.solvers.move_to_end(key)
         if key not in self.solvers:
+            # Bound resident inference parameters during long, multi-cohort runs.
+            while len(self.solvers)>=self.config.solver_cache_size:
+                self.solvers.popitem(last=False)
             from training import load_ckpt
             from flax import nnx
             params,_,_,mc,_,_ = load_ckpt(source['path'])

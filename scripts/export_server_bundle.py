@@ -37,7 +37,8 @@ def main(argv=None):
         files[relative.as_posix()] = path
     required = {'scripts/__init__.py', 'scripts/check_benchmark_environment.py',
                 'scripts/prepare_all_benchmarks.py', 'benchmarks/preparation.py',
-                'benchmarks/reference_solver.py', 'benchmarks/runner.py'}
+                'benchmarks/reference_solver.py', 'benchmarks/runner.py',
+                'scripts/configure_long_training.py', 'configs/benchmarks/server_long_overrides.json'}
     if required - files.keys():
         raise RuntimeError(f'Bundle missing required files: {required - files.keys()}')
     output.parent.mkdir(parents=True, exist_ok=True)

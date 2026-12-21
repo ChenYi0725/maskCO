@@ -69,7 +69,10 @@ def build_config(args):
         token = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
         root = Path(args.output).resolve() / f'{token}-{options.get("profile", "smoke")}'
         # The batch entry point deliberately expands a single-method base config.
-        options.update(strategies=METHODS.copy(), experiments=EXPERIMENTS.copy(), curriculum=[False, True])
+        methods=METHODS.copy()
+        if 'M0_matched' in options.get('strategies',[]):
+            methods.append('M0_matched')
+        options.update(strategies=methods, experiments=EXPERIMENTS.copy(), curriculum=[False, True])
     if args.config and args.resume:
         options = read_json(args.config)
     for argument, field in (('strategy', 'strategies'), ('experiment', 'experiments'), ('seed', 'seeds')):

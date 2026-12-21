@@ -21,10 +21,12 @@ def main(argv=None):
     p.add_argument('--target-test-graphs',type=int,default=8)
     p.add_argument('--test-sizes',type=int,nargs='+')
     p.add_argument('--reference-timeout',type=float,default=30.)
+    p.add_argument('--reference-cache',type=Path,help='Reuse an existing compatible reference cache across preparation directories')
     p.add_argument('--require-optimal',action='store_true')
     p.add_argument('--train-steps',type=int,default=1000)
     p.add_argument('--transfer-steps',type=int,default=100)
     p.add_argument('--seed',type=int,default=1234)
+    p.add_argument('--training-seeds',type=int,nargs='+',default=[42],help='Seeds whose E3/E10 reference cells are prepared')
     args=p.parse_args(argv)
     if (args.source_nodes<0 or 0<args.source_nodes<8 or any(v<1 for v in [args.train_graphs,args.validation_graphs,args.test_graphs,
                 args.confirmation_graphs,args.ood_graphs,args.target_train_graphs,args.target_validation_graphs,args.target_test_graphs])):
@@ -32,9 +34,9 @@ def main(argv=None):
     root=args.data_dir.expanduser().resolve()
     output=args.output.resolve()
     solver=dict(backend='scipy_highs',require_optimal=args.require_optimal)
-    cache=str(output/'reference-cache')
+    cache=str(args.reference_cache.expanduser().resolve() if args.reference_cache else output/'reference-cache')
     cfg=BenchmarkConfig(profile='screening',backend='real',experiments=EXPERIMENTS.copy(),
-        strategies=METHODS.copy(),curriculum=[False,True],source_family='er',
+        strategies=METHODS.copy(),curriculum=[False,True],source_family='er',seeds=args.training_seeds,
         train_graphs=args.train_graphs,validation_graphs=args.validation_graphs,
         test_graphs=args.test_graphs,confirmation_graphs=args.confirmation_graphs,data_seed=args.seed,
         train_steps=args.train_steps,transfer_steps=args.transfer_steps,batch_size=4,

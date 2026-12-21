@@ -78,10 +78,13 @@ class BenchmarkConfig:
     reference_solver: dict | None = None
     reference_cache: str | None = None
     transfer_manifest: str | None = None
+    solver_cache_size: int = 2
     bootstrap_samples: int = 300
     evaluation_split: str = 'test'
 
     def __post_init__(self):
+        if isinstance(self.solver_cache_size,bool) or not isinstance(self.solver_cache_size,int) or self.solver_cache_size<1:
+            raise ValueError('solver_cache_size must be a positive integer')
         if self.checkpoint_retention not in ('latest', 'all'):
             raise ValueError('checkpoint_retention must be latest or all')
         if self.checkpoint_selection == 'best_validation' and self.checkpoint_retention == 'latest':

@@ -2,6 +2,9 @@
 
 ## Benchmark framework
 
+完整多seed長訓練（192k source / 10k target，含matched baseline與E1–E11）：
+[長訓練設定與完整執行指令](docs/long_training.md)。
+
 **Server 一次準備並執行 E1–E11（含 E7 MVC／MaxClique／MaxCut）：**
 [完整操作說明](docs/server_all_benchmarks.md)。已下載完整 MIS 即不需其他資料集；
 新增流程產生受控 OOD、獨立 target 資料與參考解，保留原 RB 與 CLI。
