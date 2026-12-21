@@ -1,3 +1,4 @@
+import os
 import jax
 import jax.numpy as jnp
 from flax import nnx
@@ -94,7 +95,9 @@ def attention_fn(
         query_seq_lengths=query_seq_lengths, 
         key_value_seq_lengths=key_value_seq_lengths,
         local_window_size=local_window_size,
-        implementation='cudnn',
+        # XLA is an opt-in GPU-compatible alternative when cuDNN rejects a plan.
+        # Set before launching training; JIT captures this choice at trace time.
+        implementation=os.environ.get('MASKCO_ATTENTION_BACKEND', 'cudnn'),
     )
 
     if need_pad:
