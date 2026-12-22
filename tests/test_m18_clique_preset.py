@@ -11,8 +11,8 @@ PRESET = Path(__file__).resolve().parents[1] / 'configs/benchmarks/server_m18_cl
 def test_exact_method_matrix_and_budget(tmp_path):
     config = BenchmarkConfig(**read_json(PRESET))
     assert len(config.methods()) == 12
-    assert ('M0', False, 42) in config.methods()
-    assert set(config.methods()) == {(s, False, 42) for s in config.strategies} | {('M16', True, 42)}
+    assert config.methods()[0] == ('M0', True, 42)
+    assert set(config.methods()) == {(s, True, 42) for s in config.strategies} | {('M16', False, 42)}
     for s, c, seed in config.methods():
         assert config.method_config(s, c)['curriculum'] == c
     p = plan(config)

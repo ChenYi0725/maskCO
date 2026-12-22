@@ -29,7 +29,7 @@
     "E11"
   ],
   "curriculum": [
-    false
+    true
   ],
   "seeds": [
     42
@@ -70,38 +70,38 @@
   "output": "results/m18-clique-long",
   "method_curriculum": {
     "M0": [
-      false
+      true
     ],
     "M0_matched": [
-      false
+      true
     ],
     "M1": [
-      false
+      true
     ],
     "M2": [
-      false
+      true
     ],
     "M3": [
-      false
+      true
     ],
     "M4": [
-      false
+      true
     ],
     "M5": [
-      false
+      true
     ],
     "M6": [
-      false
+      true
     ],
     "M12": [
-      false
+      true
     ],
     "M14": [
-      false
+      true
     ],
     "M16": [
-      false,
-      true
+      true,
+      false
     ]
   },
   "transfer_fractions": [

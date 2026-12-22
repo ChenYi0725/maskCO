@@ -1,4 +1,4 @@
-# 單 seed、僅 M16 額外使用 M18 與 MaxClique 長訓練
+# 單 seed、全部使用 M18 與 M16 無 M18 對照的 MaxClique 長訓練
 
 使用 `configs/benchmarks/server_m18_clique_overrides.json`，保留原多 seed preset 不變。
 資料沿用已完成的 `datasets/all-benchmarks-long`，無需重跑資料準備或下載新資料。
@@ -6,8 +6,8 @@
 ## 實驗矩陣與預算
 
 - seed 42；E1–E11 全部執行。
-- M0、M0_matched、M1、M2、M3、M4、M5、M6、M12、M14、M16 全部關閉 M18，共 11 組。
-- 額外加入 M16＋M18，共 12 組；保留 M16 無 M18 的直接比較，不執行 M0＋M18。
+- M0、M0_matched、M1、M2、M3、M4、M5、M6、M12、M14、M16 全部開啟 M18，共 11 組。
+- 額外加入 M16 無 M18 對照，共 12 組；只有 M16 有 curriculum=false。
 - E7 只使用 MIS → MaxClique、`finetune`，不執行 scratch、frozen_encoder、直接歸約或投影基準。
 - E4 資料比例固定 0.5、1.0；E10 reference tiers 固定 clean、remove_20；固定 updates 預算。
 - 132 個評估工作；36 個來源訓練 run（基礎、E4 子集、E10 參考解變體各 12），12 個目標微調 run，共 48。
@@ -17,7 +17,8 @@
 M16＋M18 依訓練進度使用 random → random heat diffusion（M4）→ uncertainty heat diffusion（M16）。
 M16 無 M18 仍保留既有 uncertainty warmup 行為；「關閉 M18」不代表移除策略內建 warmup。
 兩組使用相同資料、模型與訓練預算，評估漸進策略混合是否有幫助。
-M0 及 M0_matched 都只有無 M18 版本，避免 random→random 的退化對照。
+M0＋M18 保留原始 Bernoulli 路徑，M0_matched＋M18 為 random→random，兩者為退化對照。
+本方案沒有 M0=False；目前 paired_vs_M0 報表以 M0=False 為基準，故相關欄位為 NA／配對數 0，其他數字照常保存。
 
 ## Git 同步
 
@@ -26,7 +27,7 @@ M0 及 M0_matched 都只有無 M18 版本，避免 random→random 的退化對�
 ```powershell
 git diff --check
 git add .gitignore benchmarks/config.py benchmarks/runner.py masking/strategies.py scripts/run_all_benchmarks.py configs/benchmarks/server_m18_clique_overrides.json tests/test_m18_clique_preset.py tests/test_mis_training.py tests/test_long_training.py README.md docs/m18_clique_long_training.md
-git commit -m "Limit M18 comparison to M16 in single-seed MaxClique preset"
+git commit -m "Enable M18 for all strategies and retain M16 unwrapped control"
 git push origin main
 ```
 
@@ -54,7 +55,8 @@ python -m scripts.run_all_benchmarks \
 ```
 
 設定報告應顯示 Jobs: 132，update upper bound: 7,032,000。
-dry-run 的 jobs 應只有 M16 出現 curriculum=true，所有策略都有 curriculum=false。
+dry-run 的 jobs 應所有策略都有 curriculum=true，只有 M16 出現 curriculum=false。
+第一筆應是 `[1/132] M0 M18=True seed=42 E1`。
 檢查通過後啟動；不要再附加 `--curriculum both/on/off`，以免覆蓋 preset 的逐策略矩陣。
 
 ```bash
@@ -106,6 +108,6 @@ python -u -m scripts.run_all_benchmarks \
 
 先前框架驗證：preset、long-training binding、MIS 小模型訓練、batch 與 masking 測試，
 共 138 個不同測試通過。小模型測試包含實際前向、反向與 checkpoint 載入。
-本次僅 M16 額外開啟 M18 的設定修訂，重新執行 preset 與 long-training 測試，10 個通過；
+本次全部策略開啟 M18、M16 額外關閉的設定修訂，重新執行 preset 與 long-training 測試，10 個通過；
 包含精確方法集合、CLI dry-run、資料綁定、預算與 E7 條件隔離。
 E7 條件隔離使用 mock 整合測試，不宣稱完成 GPU 長訓練。

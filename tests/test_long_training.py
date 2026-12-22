@@ -21,7 +21,8 @@ def test_m18_clique_binding_preserves_prepared_manifests(tmp_path):
     assert cfg.transfer_policies == ['finetune']
     assert not cfg.transfer_direct_baselines
     assert cfg.seeds == [42] and len(cfg.methods()) == 12
-    assert {s for s, c, seed in cfg.methods() if c} == {'M16'}
+    assert {s for s, c, seed in cfg.methods() if c} == set(cfg.strategies)
+    assert {s for s, c, seed in cfg.methods() if not c} == {'M16'}
     assert ('M16', False, 42) in cfg.methods()
     assert report['plan']['evaluation_jobs'] == 132
     assert report['plan']['gradient_updates_upper_bound'] == 7032000
