@@ -2,6 +2,9 @@
 
 ## Benchmark framework
 
+單 seed、12 組方法（全部 11 種策略關閉 M18，僅 M16 額外開啟 M18）、E1–E11，E7 僅 MIS → MaxClique finetune：
+[132 項實驗／48 個訓練 run 的設定、Git 同步與 server 指令](docs/m18_clique_long_training.md)。
+
 資料準備支援 `--workers 4 --solver-threads 1` 與自動逐圖斷點恢復；
 [Git同步、完整指令與中斷恢復說明](docs/parallel_preparation.md)。
 

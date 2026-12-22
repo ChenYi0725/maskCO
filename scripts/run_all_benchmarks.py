@@ -72,7 +72,8 @@ def build_config(args):
         methods=METHODS.copy()
         if 'M0_matched' in options.get('strategies',[]):
             methods.append('M0_matched')
-        options.update(strategies=methods, experiments=EXPERIMENTS.copy(), curriculum=[False, True])
+        if not options.get('method_curriculum'):
+            options.update(strategies=methods, experiments=EXPERIMENTS.copy(), curriculum=[False, True])
     if args.config and args.resume:
         options = read_json(args.config)
     for argument, field in (('strategy', 'strategies'), ('experiment', 'experiments'), ('seed', 'seeds')):
@@ -80,6 +81,10 @@ def build_config(args):
             options[field] = getattr(args, argument)
     if args.curriculum:
         options['curriculum'] = {'off': [False], 'on': [True], 'both': [False, True]}[args.curriculum]
+        options['method_curriculum'] = {}
+    if args.strategy is not None and options.get('method_curriculum'):
+        options['method_curriculum'] = {s: v for s, v in options['method_curriculum'].items()
+                                        if s in options['strategies']}
     if args.backend:
         options['backend'] = args.backend
     if getattr(args, 'save_every_epochs', None) is not None:

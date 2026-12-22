@@ -110,7 +110,8 @@ class MaskingConfig:
                 raise ValueError(f'{name} must be a nonnegative integer')
         if min(self.ramp_start, self.ramp_end) < 0:
             raise ValueError('Ramp endpoints must be nonnegative')
-        if self.strategy == 'original' and (self.curriculum or self.parameter_ramp or self.budget_mode != 'original_count'):
+        # M0 + M18 is a degenerate control: retain the original Bernoulli path.
+        if self.strategy == 'original' and (self.parameter_ramp or self.budget_mode != 'original_count'):
             raise ValueError('M0 preserves the original path; use random for matched-budget ablations')
 
     @classmethod

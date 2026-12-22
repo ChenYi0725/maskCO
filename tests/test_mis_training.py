@@ -42,8 +42,6 @@ def fixture_batch():
 @pytest.mark.parametrize('strategy', list(STRATEGIES))
 @pytest.mark.parametrize('curriculum', [False, True])
 def test_real_forward_backward_and_checkpoint(strategy, curriculum, tmp_path, monkeypatch):
-    if strategy == 'M0' and curriculum:
-        pytest.skip('M0 is the unwrapped legacy baseline')
     import training.train_mis as training_module
     from training.TrainConfig import TrainConfig
     from training.ckpt_utils import load_ckpt

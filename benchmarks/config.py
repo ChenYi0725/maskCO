@@ -11,6 +11,8 @@ class BenchmarkConfig:
     experiments: list = field(default_factory=lambda: EXPERIMENTS.copy())
     strategies: list = field(default_factory=lambda: ['M0', 'M1'])
     curriculum: list = field(default_factory=lambda: [False])
+    # Explicit per-strategy schedule; empty preserves the legacy CLI expansion.
+    method_curriculum: dict = field(default_factory=dict)
     seeds: list = field(default_factory=lambda: [42])
     task: str = 'mis'
     backend: str = 'real'
@@ -72,6 +74,7 @@ class BenchmarkConfig:
     transfer_policies: list = field(default_factory=lambda: ['scratch', 'frozen_encoder', 'finetune'])
     transfer_fractions: list = field(default_factory=lambda: [1.])
     transfer_steps: int = 1
+    transfer_direct_baselines: bool = True
     target_validation_every: int = 1
     exact_limit: int = 26
     reference_timeout: float = 5.
@@ -83,6 +86,9 @@ class BenchmarkConfig:
     evaluation_split: str = 'test'
 
     def __post_init__(self):
+        for strategy, values in self.method_curriculum.items():
+            if strategy not in self.strategies or not isinstance(values, list) or not values or any(type(v) is not bool for v in values) or len(values) != len(set(values)):
+                raise ValueError('method_curriculum must map selected strategies to unique boolean lists')
         if isinstance(self.solver_cache_size,bool) or not isinstance(self.solver_cache_size,int) or self.solver_cache_size<1:
             raise ValueError('solver_cache_size must be a positive integer')
         if self.checkpoint_retention not in ('latest', 'all'):
@@ -143,8 +149,10 @@ class BenchmarkConfig:
         return asdict(self)
 
     def methods(self):
-        return [(s, c, seed) for s in self.strategies for c in self.curriculum
-                if not (s in ('M0', 'M0_matched') and c) for seed in self.seeds]
+        return [(s, c, seed) for s in self.strategies
+                for c in self.method_curriculum.get(s, self.curriculum)
+                if s in self.method_curriculum or not (s in ('M0', 'M0_matched') and c)
+                for seed in self.seeds]
 
     def method_config(self, strategy, curriculum):
         from masking import MaskingConfig

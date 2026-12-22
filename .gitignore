@@ -20,6 +20,7 @@ __jaxcache__
 .pytest_cache/
 .artifacts/masking/
 .artifacts/benchmark*/
+.artifacts/m18-clique*/
 .artifacts/reference-cache/
 .artifacts/benchmark-*.json
 .artifacts/benchmark-*.txt

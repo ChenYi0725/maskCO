@@ -11,6 +11,22 @@ from scripts.configure_long_training import configure
 PRESET=Path(__file__).resolve().parents[1]/'configs/benchmarks/server_long_overrides.json'
 
 
+def test_m18_clique_binding_preserves_prepared_manifests(tmp_path):
+    base = base_config(tmp_path)
+    preset = PRESET.with_name('server_m18_clique_overrides.json')
+    cfg, report = configure(base, tmp_path / 'm18-clique.json', preset)
+    assert cfg.manifest == read_json(base)['manifest']
+    assert cfg.transfer_manifest == read_json(base)['transfer_manifest']
+    assert cfg.transfer_targets == ['maxclique']
+    assert cfg.transfer_policies == ['finetune']
+    assert not cfg.transfer_direct_baselines
+    assert cfg.seeds == [42] and len(cfg.methods()) == 12
+    assert {s for s, c, seed in cfg.methods() if c} == {'M16'}
+    assert ('M16', False, 42) in cfg.methods()
+    assert report['plan']['evaluation_jobs'] == 132
+    assert report['plan']['gradient_updates_upper_bound'] == 7032000
+
+
 def base_config(tmp_path):
     rows=[]
     for i,split in enumerate(['train','validation','test','confirmation']):

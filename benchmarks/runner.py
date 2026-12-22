@@ -405,6 +405,8 @@ class Runner:
                             x=project(adjacency(r),np.random.default_rng(metadata['training_seed']).random(r['N']),task)
                             result=dict(solution=x.astype(int).tolist(),objective=objective(adjacency(r),x,task),feasible=True,status='completed',nfe=0,runtime_seconds=0.,mock=True)
                         self.record_result(directory,metadata,r,condition,result,transfer=info)
+            if not c.transfer_direct_baselines:
+                continue
             # Direct equivalence reduction is a separate baseline, never a transfer gain.
             for r in test:
                 original_a=adjacency(r)

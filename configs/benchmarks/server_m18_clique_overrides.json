@@ -1,0 +1,120 @@
+{
+  "profile": "full",
+  "full_training": false,
+  "backend": "real",
+  "strategies": [
+    "M0",
+    "M0_matched",
+    "M1",
+    "M2",
+    "M3",
+    "M4",
+    "M5",
+    "M6",
+    "M12",
+    "M14",
+    "M16"
+  ],
+  "experiments": [
+    "E1",
+    "E2",
+    "E3",
+    "E4",
+    "E5",
+    "E6",
+    "E7",
+    "E8",
+    "E9",
+    "E10",
+    "E11"
+  ],
+  "curriculum": [
+    false
+  ],
+  "seeds": [
+    42
+  ],
+  "train_steps": 192000,
+  "transfer_steps": 10000,
+  "batch_size": 4,
+  "validation_every": 2500,
+  "target_validation_every": 500,
+  "checkpoint_every_epochs": 10,
+  "checkpoint_selection": "last",
+  "checkpoint_retention": "latest",
+  "learning_rate": 2e-05,
+  "optimizer_type": "adamw",
+  "weight_decay": 0.0001,
+  "warmup_steps": 2000,
+  "end_lr": 1e-06,
+  "clip_norm": 1.0,
+  "model": {
+    "num_layers": [
+      6,
+      12
+    ],
+    "embed_dim": 256,
+    "num_heads": 4,
+    "qk_norm": true,
+    "softcap": null,
+    "dtype": "bfloat16"
+  },
+  "inference_policy": "python_maskco",
+  "transfer_targets": [
+    "maxclique"
+  ],
+  "transfer_policies": [
+    "finetune"
+  ],
+  "solver_cache_size": 2,
+  "output": "results/m18-clique-long",
+  "method_curriculum": {
+    "M0": [
+      false
+    ],
+    "M0_matched": [
+      false
+    ],
+    "M1": [
+      false
+    ],
+    "M2": [
+      false
+    ],
+    "M3": [
+      false
+    ],
+    "M4": [
+      false
+    ],
+    "M5": [
+      false
+    ],
+    "M6": [
+      false
+    ],
+    "M12": [
+      false
+    ],
+    "M14": [
+      false
+    ],
+    "M16": [
+      false,
+      true
+    ]
+  },
+  "transfer_fractions": [
+    1.0
+  ],
+  "transfer_direct_baselines": false,
+  "data_fractions": [
+    0.5,
+    1.0
+  ],
+  "reference_tiers": [
+    "clean",
+    "remove_20"
+  ],
+  "data_budget": "updates"
+}
