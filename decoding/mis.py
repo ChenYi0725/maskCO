@@ -148,15 +148,14 @@ def mis_search(
             best_sizes = np.maximum(best_sizes, this_sizes)
         return best_sizes
     
-    def run_batch(i: int) -> float:
-        sizes = inference_fn(
+    def run_batch(i: int) -> np.ndarray:
+        return inference_fn(
             i * 888,
             num_nodes_list[i],
             adjmat_list[i],
             neighbors_list[i],
             cycles=cycles,
         )
-        return sizes.mean().item()
     
     # warmup and triton autotune
     inference_fn(
@@ -168,11 +167,14 @@ def mis_search(
     )
     
     sizes: list[float] = []
+    graph_sizes = []
     if threads_over_batches is None or threads_over_batches == 1:
         for i in tqdm.tqdm(range(num_instances // batch_size)):
-            batch_cost = run_batch(i)
+            batch = run_batch(i)
+            batch_cost = batch.mean().item()
             print(f'batch {i} cost mean: {batch_cost:.6f}')
             sizes.append(batch_cost)
+            graph_sizes.append(batch)
     else:
         assert num_instances % (batch_size * threads_over_batches) == 0
         with ThreadPoolExecutor(max_workers=threads_over_batches) as pool:
@@ -180,16 +182,21 @@ def mis_search(
                 batch_id_start = j * threads_over_batches
                 batch_id_end = batch_id_start + threads_over_batches
                 submit_sizes = list(pool.map(run_batch, range(batch_id_start, batch_id_end)))
-                for i, batch_size in zip(range(batch_id_start, batch_id_end), submit_sizes):
-                    print(f'batch {i} size mean: {batch_size:.6f}')
-                    sizes.append(batch_size)
+                for i, batch in enumerate(submit_sizes, start=batch_id_start):
+                    batch_mean = batch.mean().item()
+                    print(f'batch {i} size mean: {batch_mean:.6f}')
+                    sizes.append(batch_mean)
+                    graph_sizes.append(batch)
 
     mean_size = sum(sizes) / len(sizes)
     print(f'Avg Size: {mean_size:.6f}')
+    return np.concatenate(graph_sizes)
 
 
 if __name__ == '__main__':
     import argparse
+    import csv
+    from pathlib import Path
 
     parser = argparse.ArgumentParser()
     parser.add_argument('--data', type=str, required=True)
@@ -201,6 +208,8 @@ if __name__ == '__main__':
     parser.add_argument('--batch_size', type=int, required=True)
     parser.add_argument('--threads_over_batches', type=int, default=1)
     parser.add_argument('--seed', type=int, default=42)
+    parser.add_argument('--reference-labels', type=Path, help='Official test NPZ with binary labels indexed by graph ID')
+    parser.add_argument('--results-csv', type=Path, help='Save best sizes per test graph, in original dataset order')
 
     args = parser.parse_args()
 
@@ -210,10 +219,26 @@ if __name__ == '__main__':
     graphdef = nnx.graphdef(model)
     model = nnx.merge(graphdef, params)
     dataset = dict(np.load(args.data))
+    nodes = dataset['num_nodes']
+    ids = dataset.get('ids', np.arange(len(nodes)))
+    reference_sizes = None
+    if args.reference_labels is not None:
+        with np.load(args.reference_labels, allow_pickle=False) as reference:
+            labels = reference['labels']
+        if (labels.ndim != 2 or ids.shape != nodes.shape or not np.issubdtype(ids.dtype, np.integer)
+                or np.any(ids < 0) or np.any(ids >= len(labels)) or np.any(nodes > labels.shape[1])):
+            parser.error('Reference labels do not match the dataset graph IDs or node counts')
+        selected = labels[ids]
+        valid = np.arange(labels.shape[1])[None, :] < nodes[:, None]
+        if not np.isin(selected[valid], [0, 1]).all():
+            parser.error('Expected binary reference labels')
+        reference_sizes = np.count_nonzero((selected == 1) & valid, axis=1)
+        if np.any(reference_sizes == 0):
+            parser.error('A reference solution is empty, so its percentage gap is undefined')
 
     assert model_config.sigmoid_head or args.sampling_steps == 1
 
-    mis_search(
+    best_sizes = mis_search(
         dataset, model,
         args.sampling_steps,
         args.keep_rate,
@@ -223,3 +248,17 @@ if __name__ == '__main__':
         args.threads_over_batches,
         args.seed,
     )
+    gaps = None
+    if reference_sizes is not None:
+        gaps = 100.0 * (reference_sizes - best_sizes) / reference_sizes
+        print(f'Mean per-graph reference gap: {gaps.mean():.6f}%')
+    if args.results_csv is not None:
+        args.results_csv.parent.mkdir(parents=True, exist_ok=True)
+        with args.results_csv.open('w', encoding='utf-8', newline='') as stream:
+            writer = csv.writer(stream)
+            if gaps is None:
+                writer.writerow(['graph_id', 'num_nodes', 'best_size'])
+                writer.writerows(zip(ids, nodes, best_sizes))
+            else:
+                writer.writerow(['graph_id', 'num_nodes', 'best_size', 'reference_size', 'reference_gap_pct'])
+                writer.writerows(zip(ids, nodes, best_sizes, reference_sizes, gaps))
