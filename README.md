@@ -2,6 +2,9 @@
 
 ## Benchmark framework
 
+21 組 MIS 遮蔽排程（全部關閉 M18，僅跑 E1/E2/E3/E4/E8/E9/E10/E11）的
+[執行方式與預設參數](docs/mis_mask_schedules.md)。
+
 [目前策略與 E1–E11 進度報告索引](docs/current_experiment_progress_report.md)：目的、設定、程式位置、checkpoint 共用與結果保存位置。
 
 單 seed、12 組方法（全部 11 種策略開啟 M18，僅 M16 額外保留無 M18 對照）、E1–E11，E7 僅 MIS → MaxClique finetune：
@@ -185,7 +188,7 @@ fields or unsupported algorithms raise errors. Examples are in
 
 | Group | Fields (defaults) |
 |---|---|
-| Selection | `selection=weighted` or `topk`, `alpha=1`, `epsilon=1e-6`, `uniform_mix=1` |
+| Selection | `selection=weighted` or `topk`, `alpha=1`, `epsilon=1e-6`, `uniform_mix=0.9` (10% uniform) |
 | Degree | `degree_mode=high` (`low`, `uniform`), `degree_alpha=1`, `seed_alpha=1` |
 | Neighborhood | `k=1`, `num_seeds=1`, `max_seeds=null` (all valid nodes) |
 | Heat | `tau=1`, `dt_max=0.1`, `heat_alpha=1`, `laplacian=random_walk_column` (`combinatorial`, `symmetric`) |
@@ -196,11 +199,13 @@ fields or unsupported algorithms raise errors. Examples are in
 | M16 | `uncertainty_seed_scope=solution` or `valid`, `soft_source=false`, `eta=1` |
 | M18 | `curriculum=false`, `warmup=0.2`, `full_strategy_at=0.8`, `parameter_ramp=false`, `ramp_parameter=tau`, `ramp_start=0.25`, `ramp_end=2` |
 
-`uniform_mix` is lambda in `(1-lambda)*uniform + lambda*normalized_weight`;
-zero is uniform. The global alpha multiplies the strategy-specific exponent.
-`alpha=0` produces uniform selection. `topk` uses randomized tie order.
-Neighborhood strategies use strict region preference, expand unused seeds until
-K is reachable or `max_seeds` is exhausted, and record trimming/fallback.
+`uniform_mix` is the strategy weight in `(1-uniform_mix)*uniform + uniform_mix*normalized_weight`.
+The default adds 10% uniform weight to weighted seed and mask selection. Set `uniform_mix=1` for the previous selection rules.
+The separate `alpha` parameter is the score exponent multiplier. `alpha=0` produces uniform selection.
+For `topk` and the M2/M3 distance ranking, the uniform component selects an entire set of exactly K nodes uniformly without replacement.
+Otherwise `topk` breaks ties randomly and M2/M3 expand unused seeds until K is reachable or `max_seeds` is exhausted.
+M16's optional soft heat source applies the same mixture to its initial heat distribution over reliable candidates.
+M0 keeps its original Bernoulli sampler and M0_matched is already uniform.
 
 Heat uses sparse matrix-vector Euler iterations with stability-limited dt;
 no dense matrix exponential is used in training. Random-walk-column and

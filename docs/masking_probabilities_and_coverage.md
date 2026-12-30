@@ -1,7 +1,7 @@
 # 遮蔽機率與長期覆蓋：目前設定的公式
 
 本文件依 masking/strategies.py、training/train_mis.py、training/mis_masking.py 與
-benchmarks/training.py 的目前實作推導；不改變訓練流程。
+benchmarks/training.py 推導。第 1–7 節使用既有批次的預設，第 8 節描述新訓練的均勻混合預設。
 機率指重複隨機實驗／理想獨立亂數模型，固定 seed 後的實際執行本身是確定的。
 
 ## 1. 定義
@@ -193,3 +193,51 @@ M16 的兩個版本此計算會超過 1，只能得到 100% 的無資訊上界�
 
 程式位置：`masking/strategies.py::choose/Masker.sample/curriculum_probabilities`、
 `training/train_mis.py::train_mis`、`benchmarks/training.py::PairedLoader`。
+
+## 8. 將均勻混合套入各策略的選取公式
+
+令 \(\alpha\) 為均勻成分的比例，預設 0.1。程式的分數指數另記為 \(\beta\)。
+每次選一個節點時，\(C\) 是該次的候選集合，\(N=|C|\)：
+
+\[
+p'_i(C)=(1-\alpha)p_i(C)+\frac{\alpha}{|C|},\qquad 0\le\alpha\le1.
+\]
+
+\(\alpha=0\) 使用原分布，\(\alpha=1\) 使用均勻分布。種子的 \(C\) 依策略是有效節點 \(V\) 或可靠節點集合 \(R\)，
+最終遮蔽的候選集合是參考解 \(S\)。表中 \(U_C=1/|C|\)，\(W_C(s)_i=(s_i+\epsilon)^\beta/\sum_{j\in C}(s_j+\epsilon)^\beta\)。
+
+| 策略 | 種子或熱源混合 | 最終遮蔽混合 |
+|---|---|---|
+| M0、M0_matched | 無 | 給定 K，已是均勻選取 K 個。單點入選率仍為 K/m，給定 t 時仍為 1−t。 |
+| M1 | 無 | \((1-\alpha)W_S(d)_i+\alpha U_S\)。 |
+| M2 | 均勻種子混合後仍為 \(U_V\) | 對整個距離排序產生的遮蔽集合做混合，公式見下。 |
+| M3 | \((1-\alpha)W_V(d)_v+\alpha U_V\) | 同 M2，以混合後抽得的種子做距離排序。 |
+| M4 | 均勻熱源混合後仍為 \(U_V\) | \((1-\alpha)W_S(h)_i+\alpha U_S\)。 |
+| M5 | \((1-\alpha)W_V(d)_v+\alpha U_V\) | \((1-\alpha)W_S(h)_i+\alpha U_S\)。 |
+| M6 | 無 | \((1-\alpha)W_S(\text{PageRank 名次分數})_i+\alpha U_S\)。 |
+| M12 | 無 | \((1-\alpha)W_S(\text{Unique dependency 分數})_i+\alpha U_S\)。 |
+| M14 | Probe 保留率仍為 0.5 | \((1-\alpha)W_S(H)_i+\alpha U_S\)，\(H\) 為預測熵。 |
+| M16 | \((1-\alpha)W_R(H)_v+\alpha U_R\)，\(R\) 為可靠的參考解節點。若 \(R\) 為空，從 \(V\) 均勻選。 | \((1-\alpha)W_S(h)_i+\alpha U_S\)。 |
+
+加權抽樣先混合初始權重，再使用原有的 Gumbel 不放回抽樣。每張圖仍遮蔽恰好 K 個節點。
+當 \(K>1\)，最終的單點入選率要根據混合後整組權重求得。
+
+M2／M3 的結構分支使用距離排序。若 \(Q\) 為該分支的種子，\(\pi_i^{\mathrm{hop}}(K\mid Q)\) 為距離排序下的單點入選率，
+則以 \(1-\alpha\) 機率沿用距離排序，以 \(\alpha\) 機率從 \(S\) 均勻抽出 K 個。這個做法保留距離排序分支和遮蔽預算：
+
+\[
+\pi_i'(K\mid Q)=(1-\alpha)\pi_i^{\mathrm{hop}}(K\mid Q)+\alpha K/m.
+\]
+
+一般而言，抽 K 個不放回的單點入選率總和為 K。若希望任何策略都精確滿足上述入選率混合式，
+可使用同一種整組混合法，把 \(\pi_i^{\mathrm{hop}}\) 換成該策略的原始入選率。
+這和先混合抽樣權重再做 Gumbel top-K 是兩種不同的抽樣方式。
+
+M18 先依訓練進度選規則，再在選中的規則內使用上述混合。令 \(\lambda_b(p)\) 為 M18 在進度 \(p\) 選規則 \(b\) 的機率，
+\(q'_{i,b}(t)\) 為該規則混合後的單點遮蔽機率，則 \(q'_{i,\mathrm{M18}}(t,p)=\sum_b\lambda_b(p)q'_{i,b}(t)\)。
+均勻 warmup 和 M16 的兩段轉換沿用原排程。
+
+設定對應為 `uniform_mix = 1 - α`，預設 `0.9`。設定 `1.0` 可沿用先前的選取規則。
+M2／M3 在抽種子前決定是否走均勻分支。若走距離排序，種子依表中規則選取。
+`selection="topk"` 也在排序與整組均勻抽樣之間混合。M16 的選用設定 `soft_source=true` 則對可靠候選的初始熱量分布混合。
+診斷欄位 `uniform_fraction` 記錄設定的均勻比例，`khop_uniform` 記錄該張圖是否走 M2／M3 的均勻分支。

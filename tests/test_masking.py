@@ -75,7 +75,7 @@ def test_degree_preference_and_no_selected_hub():
 @pytest.mark.parametrize('k', [0, 1, 2])
 def test_khop_manual(strategy, k):
     a = graph(5, [(i, i + 1) for i in range(4)])
-    cfg = MaskingConfig(strategy=strategy, k=k, max_seeds=1, budget_mode='fixed_budget')
+    cfg = MaskingConfig(strategy=strategy, k=k, max_seeds=1, budget_mode='fixed_budget', uniform_mix=1)
     x = np.array([1, 0, 1, 0, 1])
     for seed in range(12):
         # Force first seed independently from actual candidate selection.
@@ -93,6 +93,39 @@ def test_khop_manual(strategy, k):
         else:
             assert distances[m].max() <= np.sort(distances[region])[1]
         assert d['fallback'] == max(0, 2 - region.sum())
+
+
+@pytest.mark.parametrize('strategy', ['M2', 'M3'])
+def test_default_khop_mix_keeps_budget_and_can_select_outside_neighborhood(strategy, monkeypatch):
+    a = np.zeros((5, 5))
+    labels = np.array([1, 1, 0, 1, 0])
+    cfg = MaskingConfig(strategy=strategy, k=0, max_seeds=1, budget_mode='fixed_budget')
+    monkeypatch.setattr('masking.strategies.choose', lambda *args: np.arange(5))
+    masker = Masker(cfg)
+    rng = np.random.default_rng(12)
+    uniform_count = 0
+    outside_count = 0
+    for _ in range(400):
+        removal, _, data = masker.sample(a, labels, np.ones(5, bool), 2/3, rng)
+        assert removal.sum() == data['K'] == 1
+        assert not removal[labels == 0].any()
+        if data['khop_uniform']:
+            uniform_count += 1
+            outside_count += int(not removal[0])
+        else:
+            assert removal[0]
+    assert 20 < uniform_count < 65
+    assert outside_count > 0
+
+
+@pytest.mark.parametrize('selection', ['weighted', 'topk'])
+def test_default_mix_gives_zero_score_nodes_a_chance(selection):
+    cfg = MaskingConfig(selection=selection)
+    ids = np.arange(2)
+    rng = np.random.default_rng(33)
+    # With scores [1, 0], uniform mixing supplies about 5% to the second node.
+    picked_low_score = sum(choose(ids, [1., 0.], 1, rng, cfg)[0] == 1 for _ in range(2000))
+    assert 65 < picked_low_score < 140
 
 
 @pytest.mark.parametrize('laplacian', ['combinatorial', 'random_walk_column', 'symmetric'])
@@ -208,7 +241,7 @@ def test_uncertainty_filter_neutral_fallback():
 
 
 def test_heat_shared_core_and_seed_preference():
-    cfg = MaskingConfig(strategy='M4', tau=0, budget_mode='fixed_budget', selection='topk')
+    cfg = MaskingConfig(strategy='M4', tau=0, budget_mode='fixed_budget', selection='topk', uniform_mix=1)
     a, x, valid = np.zeros((3, 3)), np.ones(3), np.ones(3, bool)
     # Equal, reliable entropy makes M16 seed selection identical to random M4.
     scores = dict(scores=np.ones(3), reliable=valid)

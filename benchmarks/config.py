@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field, asdict
+import re
 from .common import digest
 
 EXPERIMENTS = ['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E7', 'E8', 'E9', 'E10', 'E11']
@@ -13,6 +14,7 @@ class BenchmarkConfig:
     curriculum: list = field(default_factory=lambda: [False])
     # Explicit per-strategy schedule; empty preserves the legacy CLI expansion.
     method_curriculum: dict = field(default_factory=dict)
+    method_masking: dict = field(default_factory=dict)
     seeds: list = field(default_factory=lambda: [42])
     task: str = 'mis'
     backend: str = 'real'
@@ -102,7 +104,10 @@ class BenchmarkConfig:
             raise ValueError('Invalid profile/backend')
         if self.backend=='mock' and self.profile!='smoke':
             raise ValueError('Mock backend is infrastructure-only and restricted to smoke')
-        if set(self.experiments) - set(EXPERIMENTS) or set(self.strategies) - set(METHODS + ['M0_matched']):
+        for name, overrides in self.method_masking.items():
+            if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_]*', name) or not isinstance(overrides, dict) or 'curriculum' in overrides:
+                raise ValueError('Invalid method_masking name or overrides. Set curriculum through method_curriculum.')
+        if set(self.experiments) - set(EXPERIMENTS) or set(self.strategies) - (set(METHODS + ['M0_matched']) | self.method_masking.keys()):
             raise ValueError('Unknown experiment/strategy')
         if self.checkpoint_selection not in ('last', 'best_validation'):
             raise ValueError('Checkpoint selection must use last or validation only')
@@ -157,4 +162,5 @@ class BenchmarkConfig:
     def method_config(self, strategy, curriculum):
         from masking import MaskingConfig
         name = 'random' if strategy == 'M0_matched' else strategy
-        return MaskingConfig(**{**self.masking, 'strategy': name, 'curriculum': curriculum}).to_dict()
+        return MaskingConfig(**{**self.masking, 'strategy': name, **self.method_masking.get(strategy, {}),
+                                'curriculum': curriculum}).to_dict()

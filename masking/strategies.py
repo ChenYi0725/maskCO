@@ -27,7 +27,8 @@ class MaskingConfig:
     selection: str = 'weighted'
     alpha: float = 1.0
     epsilon: float = 1e-6
-    uniform_mix: float = 1.0
+    uniform_mix: float = 0.9  # Fraction assigned to the strategy; the remainder is uniform.
+    uniform_alpha_schedule: tuple[float, float] | None = None  # Uniform fraction at progress 0 and 1.
     degree_mode: str = 'high'
     degree_alpha: float = 1.0
     seed_alpha: float = 1.0
@@ -69,6 +70,12 @@ class MaskingConfig:
 
     def __post_init__(self):
         self.strategy = STRATEGIES.get(self.strategy.upper(), self.strategy)
+        if self.uniform_alpha_schedule is not None:
+            endpoints = self.uniform_alpha_schedule
+            if (not isinstance(endpoints, (list, tuple)) or len(endpoints) != 2
+                    or any(type(v) not in (float, int) or not 0 <= v <= 1 for v in endpoints)):
+                raise ValueError('uniform_alpha_schedule requires two fractions in [0, 1]')
+            self.uniform_alpha_schedule = tuple(endpoints)
         if self.strategy not in {*STRATEGIES.values(), 'random'}:
             raise ValueError(f'Unsupported masking strategy: {self.strategy}')
         for name, choices in dict(budget_mode=('original_count', 'fixed_budget'),
@@ -111,7 +118,7 @@ class MaskingConfig:
         if min(self.ramp_start, self.ramp_end) < 0:
             raise ValueError('Ramp endpoints must be nonnegative')
         # M0 + M18 is a degenerate control: retain the original Bernoulli path.
-        if self.strategy == 'original' and (self.parameter_ramp or self.budget_mode != 'original_count'):
+        if self.strategy == 'original' and (self.parameter_ramp or self.uniform_alpha_schedule is not None or self.budget_mode != 'original_count'):
             raise ValueError('M0 preserves the original path; use random for matched-budget ablations')
 
     @classmethod
@@ -147,6 +154,11 @@ def normalized(scores, rank=False):
     return (s - s.min()) / np.ptp(s)
 
 
+def use_uniform_selection(rng, cfg):
+    """Choose the uniform branch for selectors based on a ranking."""
+    return cfg.uniform_mix == 0 or (cfg.uniform_mix < 1 and rng.random() >= cfg.uniform_mix)
+
+
 def choose(candidates, scores, count, rng, cfg, alpha=None):
     ids = np.asarray(candidates, dtype=int)
     count = min(int(count), len(ids))
@@ -163,6 +175,8 @@ def choose(candidates, scores, count, rng, cfg, alpha=None):
     w = np.exp(logw - logw.max())
     w = (1 - cfg.uniform_mix) / len(ids) + cfg.uniform_mix * w / w.sum()
     if cfg.selection == 'topk':
+        if use_uniform_selection(rng, cfg):
+            return rng.choice(ids, size=count, replace=False)
         order = rng.permutation(len(ids))
         return ids[order[np.argsort(-w[order], kind='stable')[:count]]]
     # Gumbel ranking is weighted sampling without replacement, including tiny weights.
@@ -321,6 +335,11 @@ class Masker:
             choices = curriculum_probabilities(cfg, progress)
             names, probs = list(choices), list(choices.values())
             strategy = names[int(rng.choice(len(names), p=probs))]
+            if cfg.uniform_alpha_schedule is not None:
+                start_alpha, end_alpha = cfg.uniform_alpha_schedule
+                progress_fraction = float(np.clip(progress, 0, 1))
+                uniform_alpha = (1 - progress_fraction) * start_alpha + progress_fraction * end_alpha
+                cfg = replace(cfg, uniform_mix=1 - uniform_alpha)
             if cfg.parameter_ramp and cfg.strategy != 'original':
                 q = np.clip((progress - cfg.warmup) / (cfg.full_strategy_at - cfg.warmup), 0, 1)
                 value = (1 - q) * cfg.ramp_start + q * cfg.ramp_end
@@ -333,6 +352,8 @@ class Masker:
             d['strategy_id'] = next((name for name, value in STRATEGIES.items() if value == cfg.strategy), 'matched_random')
             d['actual_strategy_id'] = next((name for name, value in STRATEGIES.items() if value == strategy), 'M0_matched_budget')
             d['budget_mode'] = cfg.budget_mode
+            d['uniform_fraction'] = 1 - cfg.uniform_mix
+            d['khop_uniform'] = False
             d['seed_alpha'] = cfg.seed_alpha
             d['probe_seconds'] = 0.
             scores = np.ones(x.shape[1])
@@ -414,7 +435,11 @@ class Masker:
                             d['fallback'] = k
                             seed_scores = np.ones(len(ids))
                     seed_alpha = cfg.uncertainty_alpha if strategy == 'uncertainty_heat' else cfg.seed_alpha
-                    if strategy.endswith('khop'):
+                    if strategy.endswith('khop') and use_uniform_selection(rng, cfg):
+                        # Mix whole K-node masks so the distance rule and budget stay intact.
+                        removal[b, rng.choice(s, k, replace=False)] = True
+                        d['khop_uniform'] = True
+                    elif strategy.endswith('khop'):
                         order = choose(ids, seed_scores, len(ids), rng, seed_cfg, seed_alpha)
                         limit = min(len(order), cfg.max_seeds if cfg.max_seeds is not None else len(order))
                         distances = np.full(x.shape[1], np.inf)
@@ -450,6 +475,9 @@ class Masker:
                             if h0.sum() == 0:
                                 h0[ids[reliable[ids]]] = 1
                             h0 /= h0.sum()
+                            source_ids = ids[reliable[ids]]
+                            h0 *= cfg.uniform_mix
+                            h0[source_ids] += (1 - cfg.uniform_mix) / len(source_ids)
                             d['seed_count'] = int((h0 > 0).sum())
                         else:
                             seeds = choose(ids, seed_scores, min(cfg.num_seeds, len(ids)), rng, seed_cfg, seed_alpha)
