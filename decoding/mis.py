@@ -4,6 +4,7 @@ import numpy as np
 from flax import nnx
 import tqdm
 import threading
+from time import perf_counter
 from concurrent.futures import ThreadPoolExecutor
 from models import MISModel, MISModelConfig
 from training import load_ckpt
@@ -21,6 +22,8 @@ def mis_search(
     batch_size: int,
     threads_over_batches: int | None,
     seed: int,
+    *,
+    progress_every: int = 0,
 ):
     num_workers = 1
 
@@ -82,7 +85,7 @@ def mis_search(
     def inference_fn(
         seed: int, num_nodes: np.ndarray,
         adjmat: jax.Array, neighbors: MISBatchedNeighbors,
-        *, cycles: int,
+        *, cycles: int, batch_index: int | None = None,
     ):
         generator = np.random.default_rng(seed)
         features = encode(
@@ -93,6 +96,7 @@ def mis_search(
         num_nodes = jax.device_put(num_nodes)
         storage: dict[int, np.ndarray] = {}
         def _single_run(r: int):
+            started = perf_counter()
             insertion = MISPartialInsertion(
                 neighbors, 
                 num_nodes_np,
@@ -119,7 +123,7 @@ def mis_search(
             # searching
             best_sizes = sizes
 
-            for _ in range(cycles - 1):
+            for cycle in range(2, cycles + 1):
                 insertion.partially_mask(keep_rate)
                 for i in range(sampling_steps):
                     candidate_nodes, mis_size_pred = decode_step(
@@ -134,6 +138,13 @@ def mis_search(
                         target_num_nodes = (((i + 1) / sampling_steps * (1 - keep_rate) + keep_rate) * np.array(mis_size_pred)).astype(np.int32)
                     insertion.insert(candidate_nodes, target_num_nodes)
                 best_sizes = np.maximum(best_sizes, insertion.num_inserted_nodes)
+                if progress_every and batch_index is not None and (cycle % progress_every == 0 or cycle == cycles):
+                    elapsed = perf_counter() - started
+                    eta = elapsed / cycle * (cycles - cycle)
+                    tqdm.tqdm.write(
+                        f'Batch {batch_index + 1}/{len(num_nodes_list)} run {r + 1}/{runs}: '
+                        f'cycle {cycle:,}/{cycles:,}, elapsed {elapsed / 60:.1f} min, ETA {eta / 60:.1f} min'
+                    )
             
             storage[r] = best_sizes
 
@@ -155,6 +166,7 @@ def mis_search(
             adjmat_list[i],
             neighbors_list[i],
             cycles=cycles,
+            batch_index=i,
         )
     
     # warmup and triton autotune
@@ -208,10 +220,13 @@ if __name__ == '__main__':
     parser.add_argument('--batch_size', type=int, required=True)
     parser.add_argument('--threads_over_batches', type=int, default=1)
     parser.add_argument('--seed', type=int, default=42)
+    parser.add_argument('--progress-every', type=int, default=0, help='Report each batch every N cycles (0 disables)')
     parser.add_argument('--reference-labels', type=Path, help='Official test NPZ with binary labels indexed by graph ID')
     parser.add_argument('--results-csv', type=Path, help='Save best sizes per test graph, in original dataset order')
 
     args = parser.parse_args()
+    if args.progress_every < 0:
+        parser.error('--progress-every must be nonnegative')
 
     params, _, _, model_config, _, _ = load_ckpt(args.ckpt)
     model_config: MISModelConfig
@@ -247,6 +262,7 @@ if __name__ == '__main__':
         args.batch_size,
         args.threads_over_batches,
         args.seed,
+        progress_every=args.progress_every,
     )
     gaps = None
     if reference_sizes is not None:
