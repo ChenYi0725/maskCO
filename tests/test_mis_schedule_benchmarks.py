@@ -39,15 +39,16 @@ def test_mis_schedule_dry_run_and_combined_ramps(tmp_path, capsys):
     adjacency = np.eye(5, k=1) + np.eye(5, k=-1)
     valid = np.ones(5, dtype=bool)
     model_scores = dict(scores=np.linspace(0.1, 0.9, 5), reliable=valid)
-    for method, field, expected in [('M3_uniform_down_k_up', 'k', [1, 2, 3]),
-                                    ('M16_uniform_down_tau_up', 'tau', [.25, 1.125, 2.0])]:
+    progress_points = [0., .249, .25, .5, .749, .75, 1.]
+    for method, field, expected in [('M3_uniform_down_k_up', 'k', [2, 2, 3, 3, 3, 4, 4]),
+                                    ('M16_uniform_down_tau_up', 'tau', [.25 + 1.75 * p for p in progress_points])]:
         masker = Masker(MaskingConfig(**config.method_config(method, False)))
-        for p, fraction, value in zip([0., .5, 1.], [1., .5, 0.], expected):
+        for p, value in zip(progress_points, expected):
             removal, _, diag = masker.sample(adjacency, labels, valid, .5, np.random.default_rng(5),
                                              progress=p, model_scores=model_scores,
                                              budget_rng=np.random.default_rng(2))
             assert removal.sum() == diag['K'] == 1
-            assert diag['uniform_fraction'] == pytest.approx(fraction)
+            assert diag['uniform_fraction'] == pytest.approx(1 - p)
             assert diag[field] == pytest.approx(value)
 
     cases = {'M14_uniform_up': [0., .5, 1.], 'M16_uniform_up': [0., .5, 1.],

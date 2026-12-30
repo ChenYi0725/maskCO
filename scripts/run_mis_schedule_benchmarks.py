@@ -25,7 +25,7 @@ def build_schedule_config(base_path):
     preset = Path(__file__).resolve().parents[1] / 'configs/benchmarks/server_m18_clique_overrides.json'
     alpha_down = {'uniform_alpha_schedule': [1.0, 0.0]}
     alpha_up = {'uniform_alpha_schedule': [0.0, 1.0]}
-    hop_growth = dict(parameter_ramp=True, ramp_parameter='k', ramp_start=1, ramp_end=3,
+    hop_growth = dict(parameter_ramp=True, ramp_parameter='k', ramp_start=2, ramp_end=4,
                       warmup=0, full_strategy_at=1)
     heat_growth = dict(parameter_ramp=True, ramp_parameter='tau', ramp_start=0.25, ramp_end=2.0,
                        warmup=0, full_strategy_at=1)
